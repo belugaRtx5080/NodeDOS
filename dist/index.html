@@ -617,7 +617,7 @@ body.liquid-glass #launcher {
 </head>
 <body>
 <header id="bar">
-  <span id="title">NodeDOS <span id="ver">0.2.0 · wasm32</span></span>
+  <span id="title">NodeDOS <span id="ver">0.3.0 · wasm32</span></span>
   <span id="actions">
     <button type="button" data-cmd="help">help</button>
     <button type="button" data-cmd="ls">ls</button>
@@ -1106,7 +1106,7 @@ window.NodeDOSHost = { sendText, sendByte, focusKbd };
 document.getElementById("boot-nodedos").addEventListener("click", startNodeDOS);
 document.getElementById("boot-freedos").addEventListener("click", () => {
   bootNote.textContent = "Opening original FreeDOS 1.4 in a separate page (js-dos emulator)...";
-  window.open("freedos.html", "_blank");
+  window.open("https://belugartx5080.github.io/NodeDOS/dist/freedos.html", "_blank");
 });
 document.addEventListener("keydown", (e) => {
   if (booted) return;
@@ -1127,6 +1127,21 @@ document.addEventListener("keydown", (e) => {
 
   /* --- settings (persisted) --- */
   const SETTINGS_KEY = "nodedos-settings";
+  // Tiny storage shim: durable widget state when embedded, memory otherwise.
+  const memStore = {};
+  const store = {
+    get(key) {
+      if (window.hatchWidget) return window.hatchWidget.getState({})[key] || null;
+      return memStore[key] || null;
+    },
+    set(key, value) {
+      if (window.hatchWidget) {
+        const st = window.hatchWidget.getState({});
+        st[key] = value;
+        window.hatchWidget.setState(st);
+      } else memStore[key] = value;
+    }
+  };
   const settings = Object.assign(
     { accent: "#57c785", glass: false, shade: "#10151c" },
     JSON.parse(store.get(SETTINGS_KEY) || "{}")

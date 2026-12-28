@@ -9,6 +9,21 @@
 
   /* --- settings (persisted) --- */
   const SETTINGS_KEY = "nodedos-settings";
+  // Tiny storage shim: durable widget state when embedded, memory otherwise.
+  const memStore = {};
+  const store = {
+    get(key) {
+      if (window.hatchWidget) return window.hatchWidget.getState({})[key] || null;
+      return memStore[key] || null;
+    },
+    set(key, value) {
+      if (window.hatchWidget) {
+        const st = window.hatchWidget.getState({});
+        st[key] = value;
+        window.hatchWidget.setState(st);
+      } else memStore[key] = value;
+    }
+  };
   const settings = Object.assign(
     { accent: "#57c785", glass: false, shade: "#10151c" },
     JSON.parse(store.get(SETTINGS_KEY) || "{}")

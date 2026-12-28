@@ -455,7 +455,7 @@ window.NodeDOSHost = { sendText, sendByte, focusKbd };
 document.getElementById("boot-nodedos").addEventListener("click", startNodeDOS);
 document.getElementById("boot-freedos").addEventListener("click", () => {
   bootNote.textContent = "Opening original FreeDOS 1.4 in a separate page (js-dos emulator)...";
-  window.open("freedos.html", "_blank");
+  window.open("https://belugartx5080.github.io/NodeDOS/dist/freedos.html", "_blank");
 });
 document.addEventListener("keydown", (e) => {
   if (booted) return;
