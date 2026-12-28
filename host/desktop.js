@@ -11,13 +11,13 @@
   const SETTINGS_KEY = "nodedos-settings";
   const settings = Object.assign(
     { accent: "#57c785", glass: false, shade: "#10151c" },
-    JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")
+    JSON.parse(store.get(SETTINGS_KEY) || "{}")
   );
   function applySettings() {
     document.documentElement.style.setProperty("--accent", settings.accent);
     document.documentElement.style.setProperty("--desk-shade", settings.shade);
     document.body.classList.toggle("liquid-glass", !!settings.glass);
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    store.set(SETTINGS_KEY, JSON.stringify(settings));
   }
 
   /* --- terminal bridge --- */
@@ -494,13 +494,13 @@
   }
 
   function buildNotes(body) {
-    note(body, "Notes are stored in this browser (localStorage).");
+    note(body, "Notes are stored locally in this browser.");
     const area = document.createElement("textarea");
     area.className = "app-area";
     area.placeholder = "Write something...";
-    area.value = localStorage.getItem("nodedos-notes") || "";
+    area.value = store.get("nodedos-notes") || "";
     area.addEventListener("input", () => {
-      localStorage.setItem("nodedos-notes", area.value);
+      store.set("nodedos-notes", area.value);
     });
     body.appendChild(area);
   }
