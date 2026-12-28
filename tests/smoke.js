@@ -1,0 +1,70 @@
+// NodeDOS smoke test: boot the kernel under Node, type commands, assert output.
+const fs = require("fs");
+const path = require("path");
+
+const wasmPath = path.join(__dirname, "..", "build", "kernel.wasm");
+const bytes = fs.readFileSync(wasmPath);
+
+let output = "";
+let instance;
+const imports = {
+  host: {
+    term_write: (ptr, len) => {
+      const mem = new Uint8Array(instance.exports.memory.buffer);
+      output += Buffer.from(mem.slice(ptr, ptr + len)).toString("utf8");
+    },
+    clock_ms: () => Date.now(),
+  },
+};
+
+function type(text) {
+  for (const ch of text) instance.exports.kernel_input_byte(ch.charCodeAt(0));
+}
+
+WebAssembly.instantiate(bytes, imports).then((result) => {
+  instance = result.instance;
+  const rc = instance.exports.kernel_boot();
+  type("help\n");
+  type("uname -a\n");
+  type("ls\n");
+  type("cat readme.txt\n");
+  type("mkdir test\n");
+  type("echo hello nodedos > test/a.txt\n");
+  type("cat test/a.txt\n");
+  type("cd test\n");
+  type("pwd\n");
+  type("ls ..\n");
+  type("rm a.txt\n");
+  type("cd ..\n");
+  type("rm test\n");
+  type("clawd\n");
+  type("mus\n");
+  type("neofetch\n");
+  type("nosuchcmd\n");
+
+  process.stdout.write(output);
+  console.log(`boot_rc=${rc} kernel.wasm=${bytes.length} bytes`);
+
+  const expect = [
+    "NodeDOS 0.1.1",
+    "Welcome to NodeDOS",
+    "nodedos:/home/user% ",
+    "commands:",
+    "NodeDOS nodedos 0.1.0 wasm32",
+    "readme.txt",
+    "hello nodedos",
+    "/home/user/test",
+    "Clawd, kernel crab",
+    "Mus, chief orchestrator",
+    "nosuchcmd: command not found",
+  ];
+  let failed = false;
+  for (const e of expect) {
+    if (!output.includes(e)) {
+      console.error(`MISSING: ${e}`);
+      failed = true;
+    }
+  }
+  if (rc !== 0 || failed) process.exit(1);
+  console.log("SMOKE TEST PASSED");
+});

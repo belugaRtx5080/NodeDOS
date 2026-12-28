@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>NodeDOS 0.1.1</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header id="bar">
+  <span id="title">NodeDOS <span id="ver">0.1.1 · wasm32</span></span>
+  <span id="actions">
+    <button type="button" data-cmd="help">help</button>
+    <button type="button" data-cmd="ls">ls</button>
+    <button type="button" data-cmd="clear">clear</button>
+  </span>
+</header>
+<section id="bootmenu" aria-label="Boot menu">
+  <div class="boot-box">
+    <h1>NodeDOS Boot Manager</h1>
+    <p>Select an operating system. NodeDOS is a real C kernel compiled to WebAssembly; FreeDOS will boot through a DOS emulator image.</p>
+    <button type="button" class="boot-opt" id="boot-nodedos">1. NodeDOS 0.1.1<small>C kernel · WASM · RAMFS · shell — ready</small></button>
+    <button type="button" class="boot-opt" id="boot-freedos">2. FreeDOS (latest)<small>DOSBox/js-dos + disk image — planned</small></button>
+    <p id="boot-note" role="status"></p>
+  </div>
+</section>
+<main id="screen" aria-label="NodeDOS terminal">
+  <div id="term"></div>
+</main>
+<nav id="keys" aria-label="Terminal keys">
+  <button type="button" data-key="esc">Esc</button>
+  <button type="button" data-key="tab">Tab</button>
+  <button type="button" data-key="ctrl-c">Ctrl-C</button>
+  <button type="button" data-key="up">↑</button>
+  <button type="button" data-key="down">↓</button>
+  <button type="button" data-key="enter">⏎</button>
+</nav>
+<input id="kbd" type="text" autocomplete="off" autocapitalize="off"
+       autocorrect="off" spellcheck="false" aria-label="Terminal input">
+<script src="host.js"></script>
+</body>
+</html>

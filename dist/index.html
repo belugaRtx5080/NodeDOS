@@ -1,0 +1,751 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>NodeDOS 0.1.1</title>
+<style>
+
+:root {
+  color-scheme: dark;
+  --bg: #0a0e12;
+  --panel: #11161d;
+  --fg: #c9d4e0;
+  --dim: #9aa8b8;
+  --accent: #57c785;
+  --border: #5b6b7e;
+  --focus: #f0c674;
+  --app-height: 100dvh;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+body {
+  height: var(--app-height, 100dvh);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+           env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+#bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 8px 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+}
+
+#title {
+  color: var(--accent);
+  font-weight: 700;
+  letter-spacing: .04em;
+  white-space: nowrap;
+}
+
+#ver {
+  color: var(--dim);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+#actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 4px;
+}
+
+#actions button,
+#keys button {
+  min-width: 44px;
+  min-height: 44px;
+  background: transparent;
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 9px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#actions button:active,
+#keys button:active {
+  background: rgba(91, 107, 126, .24);
+}
+
+#screen {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 12px;
+  cursor: text;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-color: var(--border) var(--bg);
+}
+
+#screen.keyboard-focus {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+#term {
+  font-size: clamp(13px, 3.7vw, 16px);
+  line-height: 1.45;
+  font-variant-ligatures: none;
+  white-space: pre-wrap;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+
+.term-row {
+  min-height: 1.45em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cursor {
+  display: inline-block;
+  width: .62em;
+  height: 1.05em;
+  background: var(--accent);
+  vertical-align: text-bottom;
+  pointer-events: none;
+  animation: blink 1.06s steps(1) infinite;
+}
+
+.cursor[hidden] {
+  display: none;
+}
+
+@keyframes blink {
+  50% { opacity: 0; }
+}
+
+#keys {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+}
+
+#keys button {
+  flex: 1 1 0;
+  font-size: clamp(11px, 3.3vw, 13px);
+  min-width: 0;
+  padding: 8px 0;
+}
+
+#kbd {
+  position: fixed;
+  left: 2px;
+  bottom: 2px;
+  width: 2px;
+  height: 2px;
+  opacity: 0;
+  border: 0;
+  padding: 0;
+  font-size: 16px;
+  /* Kept focusable: Chrome Android needs a real input for its soft keyboard. */
+}
+
+button:focus-visible,
+#kbd:focus-visible,
+#screen:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cursor {
+    animation: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --dim: #c0cbd7;
+    --border: #718096;
+    --focus: #fff2a8;
+  }
+}
+
+@media (forced-colors: active) {
+  #actions button,
+  #keys button,
+  .cursor {
+    border: 1px solid ButtonText;
+  }
+
+  .cursor {
+    background: Highlight;
+  }
+}
+
+
+@media (max-width: 360px) {
+  #bar {
+    flex-wrap: wrap;
+  }
+
+  #ver {
+    display: none;
+  }
+}
+
+#bootmenu {
+  position: fixed; inset: 0; z-index: 10;
+  background: var(--bg);
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px;
+}
+#bootmenu[hidden] { display: none; }
+.boot-box { width: min(440px, 100%); border: 1px solid var(--border); padding: 22px; background: var(--panel); }
+.boot-box h1 { font-size: 18px; color: var(--accent); margin-bottom: 4px; }
+.boot-box p { color: var(--dim); font-size: 13px; margin-bottom: 16px; line-height: 1.5; }
+.boot-opt {
+  display: block; width: 100%; text-align: left;
+  background: transparent; color: var(--fg);
+  border: 1px solid var(--border); border-radius: 6px;
+  padding: 13px 14px; margin-bottom: 10px;
+  font: inherit; font-size: 15px; cursor: pointer; min-height: 52px;
+}
+.boot-opt small { display: block; color: var(--dim); font-size: 12px; margin-top: 3px; }
+.boot-opt:active, .boot-opt:focus-visible { border-color: var(--accent); outline: none; }
+#boot-note { color: var(--focus); min-height: 1.4em; margin: 4px 0 0; }
+
+</style>
+</head>
+<body>
+<header id="bar">
+  <span id="title">NodeDOS <span id="ver">0.1.1 · wasm32</span></span>
+  <span id="actions">
+    <button type="button" data-cmd="help">help</button>
+    <button type="button" data-cmd="ls">ls</button>
+    <button type="button" data-cmd="clear">clear</button>
+  </span>
+</header>
+<section id="bootmenu" aria-label="Boot menu">
+  <div class="boot-box">
+    <h1>NodeDOS Boot Manager</h1>
+    <p>Select an operating system. NodeDOS is a real C kernel compiled to WebAssembly; FreeDOS will boot through a DOS emulator image.</p>
+    <button type="button" class="boot-opt" id="boot-nodedos">1. NodeDOS 0.1.1<small>C kernel · WASM · RAMFS · shell — ready</small></button>
+    <button type="button" class="boot-opt" id="boot-freedos">2. FreeDOS (latest)<small>DOSBox/js-dos + disk image — planned</small></button>
+    <p id="boot-note" role="status"></p>
+  </div>
+</section>
+<main id="screen" aria-label="NodeDOS terminal">
+  <div id="term"></div>
+</main>
+<nav id="keys" aria-label="Terminal keys">
+  <button type="button" data-key="esc">Esc</button>
+  <button type="button" data-key="tab">Tab</button>
+  <button type="button" data-key="ctrl-c">Ctrl-C</button>
+  <button type="button" data-key="up">↑</button>
+  <button type="button" data-key="down">↓</button>
+  <button type="button" data-key="enter">⏎</button>
+</nav>
+<input id="kbd" type="text" autocomplete="off" autocapitalize="off"
+       autocorrect="off" spellcheck="false" aria-label="Terminal input">
+<script>window.NODEDOS_KERNEL_B64="AGFzbQEAAAABJwhgAn9/AGAAAXxgAX8AYAAAYAF/AX9gAn9/AX9gA39/fwF/YAABfwIjAgRob3N0CnRlcm1fd3JpdGUAAARob3N0CGNsb2NrX21zAAEDDAsCAwACBAUGBgMHBwQFAXABAQEFAwEAAgYIAX8BQYCABAsHQQQGbWVtb3J5AgARa2VybmVsX2lucHV0X2J5dGUAAhJrZXJuZWxfYWJpX3ZlcnNpb24ACwtrZXJuZWxfYm9vdAAMCsNZC9QwAwd/AXwBfyOAgICAAEHwA2siASSAgICAAAJAAkACQAJAQQAoAoCShIAAQX9qDgIAAQILQQBBAkEAIABB2wBGGzYCgJKEgAAMAgtBAEEANgKAkoSAAAJAAkAgAEG/f2oOAgABAwtBACgChJKEgAAiAEUNAkEAKAKIkoSAACICQQFqIgMgAE4NAkEAIAM2AoiShIAAQQAhAwJAIAAgAmtBoAFsQfCQhIAAai0AACIERQ0AIABBoAFsIAJBoAFsa0HxkISAAGohAkEAIQADQCAAQZCShIAAaiAEOgAAIABBAWoiA0GeAUsNASACIABqIQQgAyEAIAQtAAAiBEH/AXENAAsLIANBADoAkJKEgABBfyEAA0AgAEGRkoSAAGohAyAAQQFqIgQhACADLQAADQALQQAgBDYCsKeEgAAQg4CAgAAMAgtBACEEAkBBACgCiJKEgAAiA0EBSA0AQX8hAEEAIANBf2o2AoiShIAAAkBBACgChJKEgAAiBSADa0GgAWxBsJOEgABqLQAAIgJFDQAgBUGgAWwgA0GgAWxrQbGThIAAaiEFQQAhAwNAIANBkJKEgABqIAI6AAAgA0EBaiIEQZ4BSw0BIAUgA2ohAiAEIQMgAi0AACICQf8BcQ0ACwsgBEEAOgCQkoSAAANAIABBkZKEgABqIQMgAEEBaiIEIQAgAy0AAA0AC0EAIAQ2ArCnhIAAEIOAgIAADAILIAMNAUEAQX82AoiShIAAQQBBADYCsKeEgABBAEEAOgCQkoSAABCDgICAAAwBCwJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAIABBfWoOGQIFBQUFEQUDBQADBQUFBQUFBQUFBQUFBQEEC0GBgYSAAEEHEICAgIAAEIOAgIAADBULQQBBATYCgJKEgAAMFAtB8I6EgABBAxCAgICAAEEAIQBBAEF/NgKIkoSAAEEAQQA6AJCShIAAQQBBADYCsKeEgABBACgCtKeEgAAgAUHwAWoQhICAgABBlYGEgABBCBCAgICAAANAIAFB8AFqIABqIQMgAEEBaiIEIQAgAy0AAA0ACyABQfABaiAEQX9qEICAgIAAQb6BhIAAQQIQgICAgAAMEwsgAUEKOgDwASABQfABakEBEICAgIAAQQAhA0EAKAKwp4SAAEEAOgCQkoSAAAJAAkBBAC0AkJKEgAAiBQ0AQQBBfzYCiJKEgAAMAQsCQAJAQQAoAoSShIAAIgBBEEgNAEGwk4SAACECQQEhBgNAIAZBoAFsIgNBkJKEgABqIQdBACEAAkAgA0Gwk4SAAGotAAAiA0UNAEEAIQADQCACIABqIgQgAzoAACAAQQFqIgBBngFLDQEgBEGhAWotAAAiA0H/AXENAAsLIAcgAGpBADoAACACQaABaiECIAZBAWoiBkEQRw0AC0HgEiEAIAUhAwJAA0AgAEGwk4SAAGogAzoAACAAQQFqIQQgAEGhbWpBngFLDQEgAEGx/4OAAGohAyAEIQAgAy0AACIDQf8BcQ0ACwsgBEGwk4SAAGpBADoAAAwBC0EAIABBAWo2AoSShIAAIABBoAFsQbCThIAAaiECQQEhACAFIQMCQANAIAIgAGpBf2ogAzoAACAAQQFqIQQgAEGeAUsNASAAQZCShIAAaiEDIAQhACADLQAAIgNB/wFxDQALCyACIARqQX9qQQA6AAALQQAhAEEAQX82AoiShIAAA0AgASAAaiAFOgAAIABBAWoiA0GeAUsNASAAQZGShIAAaiEEIAMhACAELQAAIgVB/wFxDQALCyABIANqQQA6AABBAEEANgKwp4SAAEEAQQA6AJCShIAAIAEtAAAiA0UNESABIQRBACEFAkADQCAEQQFqIQACQAJAA0ACQAJAIANB/wFxIgIOCgQDAwMDAwMDAwEACyACQSBHDQILIABBAWohACAEQQFqIgQtAAAhAwwACwsgAUHAAWogBUECdGogBDYCACAFQQFqIQcCQANAAkACQCADQf8BcSIDDgoGAQEBAQEBAQEDAAsgA0EgRg0CCyAALQAAIQMgAEEBaiEADAALCyAAQX9qQQA6AAAgAC0AACIDRQ0CIAVBC0khAiAAIQQgByEFIAINAQwCCwsgBSEHIAVFDRILAkACQAJAAkACQAJAAkAgASgCwAEiBi0AACIFDQBBACEDQfaAhIAAIQAMAQsgBkEBaiEEQQAhACAFIQMCQANAIANB/wFxIABBqYCEgABqLQAARw0BIAQgAGohAyAAQQFqIgIhACADLQAAIgMNAAsgAkGpgISAAGotAABFDQkLIAZBAWohBEEAIQAgBSEDAkADQCADQf8BcSAAQZSAhIAAai0AAEcNASAEIABqIQMgAEEBaiICIQAgAy0AACIDDQALIAJBlICEgABqLQAARQ0KCyAGQQFqIQRBACEAIAUhAwJAA0AgA0H/AXEgAEHmgISAAGotAABHDQEgBCAAaiEDIABBAWoiAiEAIAMtAAAiAw0ACyACQeaAhIAAai0AAEUNCwsgBkEBaiEEQQAhACAFIQMCQANAIANB/wFxIABBhICEgABqLQAARw0BIAQgAGohAyAAQQFqIgIhACADLQAAIgMNAAsgAkGEgISAAGotAABFDQwLIAZBAWohBEEAIQAgBSEDAkADQCADQf8BcSAAQcOAhIAAai0AAEcNASAEIABqIQMgAEEBaiICIQAgAy0AACIDDQALIAJBw4CEgABqLQAARQ0NCyAGQQFqIQRBACEAIAUhAwJAA0AgA0H/AXEgAEG2gISAAGotAABHDQEgBCAAaiEDIABBAWoiAiEAIAMtAAAiAw0ACyACQbaAhIAAai0AAEUNDgsgBkEBaiEEQQAhACAFIQMCQANAIANB/wFxIABBo4CEgABqLQAARw0BIAQgAGohAyAAQQFqIgIhACADLQAAIgMNAAsgAkGjgISAAGotAABFDQ8LIAZBAWohBEHMgISAACEDIAUhAAJAA0AgAEH/AXEgAy0AAEcNASADQQFqIQMgBC0AACEAIARBAWohBCAADQALQQAhAAsgAEH/AXEgAy0AAEYNDyAGQQFqIQRBACEAIAUhAwJAAkACQAJAA0AgA0H/AXEgAEHXgISAAGotAABHDQEgBCAAaiEDIABBAWoiAiEAIAMtAAAiAw0ACyACQdeAhIAAai0AAEUNAQsgBkEBaiEEQQAhACAFIQMCQANAIANB/wFxIABB0oCEgABqLQAARw0BIAQgAGohAyAAQQFqIgIhACADLQAAIgMNAAsgAkHSgISAAGotAABFDQILIAZBAWohBEEAIQAgBSEDA0AgA0H/AXEgAEHdgISAAGotAABHDQMgBCAAaiEDIABBAWoiAiEAIAMtAAAiAw0ACyACQd2AhIAAai0AAA0CQYDqfSEAQQAhAwNAIAMgAEHowYaAAGooAgBBAEdqIABBlMaGgABqKAIAQQBHaiAAQcDKhoAAaigCAEEAR2ogAEHszoaAAGooAgBBAEdqIQMgAEGwEWoiAA0AC0GegYSAAEEfEICAgIAAIAMQhYCAgAAgAUEvOgDwASABQfABakEBEICAgIAAQcAAEIWAgIAAIAFBCjoA8AEgAUHwAWpBARCAgICAAAwaCwJAIAdBAkgNAAJAAkAgASgCxAEiAC0AACIDDQBBACEDQfmAhIAAIQAMAQsgAEEBaiEEQfmAhIAAIQACQANAIANB/wFxIAAtAABHDQEgAEEBaiEAIAQtAAAhAyAEQQFqIQQgAw0AC0EAIQMLIANB/wFxIQMLIAMgAC0AAEcNAEH8j4SAAEEdEICAgIAADBoLQeeOhIAAQQgQgICAgAAMGQsQgYCAgAAhCEGLgYSAAEEJEICAgIAAIAhEAAAAAABAj0Cj/AMQhYCAgABBj5GEgABBCxCAgICAAAwYCyAGQQFqIQRBACEAIAUhAwJAA0AgA0H/AXEgAEGIgISAAGotAABHDQEgBCAAaiEDIABBAWoiAiEAIAMtAAAiAw0ACyACQYiAhIAAai0AAEUNEQsgBkEBaiEEQQAhACAFIQMCQANAIANB/wFxIABB4oCEgABqLQAARw0BIAQgAGohAyAAQQFqIgIhACADLQAAIgMNAAsgAkHigISAAGotAABFDQILIAZBAWohBEEAIQAgBSEDAkADQCADQf8BcSAAQa6AhIAAai0AAEcNASAEIABqIQMgAEEBaiICIQAgAy0AACIDDQALIAJBroCEgABqLQAARQ0DCyAGQQFqIQRBACEAIAUhAwJAA0AgA0H/AXEgAEGLgISAAGotAABHDQEgBCAAaiEDIABBAWoiAiEAIAMtAAAiAw0ACyACQYuAhIAAai0AAEUNBAsgBkEBaiEEQfaAhIAAIQAgBSEDAkADQCADQf8BcSAALQAARw0BIABBAWohACAELQAAIQMgBEEBaiEEIAMNAAtBACEDCyADQf8BcSEDCyADIAAtAABHDQQCQCABKALEAUGYgISAACAHQQFKGxCGgICAACIAQQBIDQAgAEGsBGwoAuSrhIAADQQLQfWDhIAAQRYQgICAgAAMFgtBACEAQQAoArSnhIAAIAFB8AFqEISAgIAAA0AgAUHwAWogAGohAyAAQQFqIgQhACADLQAADQALIAFB8AFqIARBf2oQgICAgAAgAUEKOgCgASABQaABakEBEICAgIAADBULQX8hBiAHQQJIDRNBfyEGQQEhAgNAAkACQCABQcABaiACQQJ0aigCACIALQAAIgMNAEEAIQNBiYGEgAAhAAwBCyAAQQFqIQRBiYGEgAAhAAJAA0AgA0H/AXEgAC0AAEcNASAAQQFqIQAgBC0AACEDIARBAWohBCADDQALQQAhAwsgA0H/AXEhAwsgAiAGIAMgAC0AAEYbIQYgAkEBaiICIAdHDQAMFAsLAkACQCAHQQJIDQAgASgCxAEQhoCAgAAhBQwBC0EAKAK0p4SAACEFCwJAIAVBf0oNAEHWg4SAAEEeEICAgIAADBQLIAVBrARsIgAoAuSrhIAARQ0RQQAhA0EBIQQCQANAIANBrARsQcCnhIAAaiEAIANBAWohAwNAAkAgAEGoBGooAgBFDQAgAEGgBGooAgAgBUcNAEEAIQQDQCAAIARqIQIgBEEBaiIGIQQgAi0AAA0ACyAAIAZBf2oQgICAgAACQCAAQaQEaigCAEUNACABQS86APABIAFB8AFqQQEQgICAgAALQcGBhIAAQQIQgICAgABBACEEIANBwABHDQIMAwsgAEGsBGohACADQQFqIgNBwQBHDQALCyAEQQFxDRQLIAFBCjoA8AEgAUHwAWpBARCAgICAAAwTC0EAIAA2ArSnhIAADBILAkACQAJAAkACQCAFDQBBACEDQbOAhIAAIQAMAQsgBkEBaiEEQQAhACAFIQMCQANAIANB/wFxIABBgICEgABqLQAARw0BIAQgAGohAyAAQQFqIgIhACADLQAAIgMNAAsgAkGAgISAAGotAABFDQILIAZBAWohBEEAIQAgBSEDAkADQCADQf8BcSAAQY6AhIAAai0AAEcNASAEIABqIQMgAEEBaiICIQAgAy0AACIDDQALIAJBjoCEgABqLQAARQ0DCyAGQQFqIQRBACEAIAUhAwJAA0AgA0H/AXEgAEG9gISAAGotAABHDQEgBCAAaiEDIABBAWoiAiEAIAMtAAAiAw0ACyACQb2AhIAAai0AAEUNAwsgBkEBaiEDQbOAhIAAIQACQANAIAVB/wFxIAAtAABHDQEgAEEBaiEAIAMtAAAhBSADQQFqIQMgBQ0AC0EAIQULIAVB/wFxIQMLIAMgAC0AAEYNAkEAIQADQCAGIABqIQMgAEEBaiIEIQAgAy0AAA0ACyAGIARBf2oQgICAgABB0o6EgABBFBCAgICAAAwUCwJAIAdBAUoNAEGaj4SAAEESEICAgIAADBQLAkAgASgCxAEQhoCAgAAiAEF/Sg0AQb+OhIAAQRIQgICAgAAMFAsCQCAAQawEbCIDKALkq4SAAEUNAEGMhISAAEEUEICAgIAADBQLQSAhACADQcCnhIAAaiIEQSBqIQUDQCAEIABqIQMgAEEBaiICIQAgAy0AAA0ACyAFIAJBX2oQgICAgAAMEwsgBUHtAEYhAgJAIAdBAUoNAEH0joSAAEGtj4SAACACGyEEQQAhAANAIAQgAGohAyAAQQFqIgIhACADLQAADQALIAQgAkF/ahCAgICAAAwTCyABKALEASABQfABahCHgICAACIFQQBIDQwgAS0A8AFB/wFxRQ0MQQAhAANAIAFB8AFqIABqIQMgAEEBaiIEIQAgAy0AAA0ACwJAIAUgAUHwAWogBEF/ahCIgICAAEEASA0AQfWKhIAAQQ8QgICAgAAMEwsgAUHwAWogBSACEImAgIAAQX9KDRJB1ouEgABBCxCAgICAAAwSCwJAIAdBAUoNAEGIj4SAAEEREICAgIAADBILIAEoAsQBEIaAgIAAIgNBAUgNDEGA6n0hAANAAkAgAEHowYaAAGooAgBFDQAgAEHgwYaAAGooAgAgA0YNEAsCQCAAQZTGhoAAaigCAEUNACAAQYzGhoAAaigCACADRg0QCyAAQdgIaiIADQALAkAgA0EAKAK0p4SAAEcNAEEAIANBrARsKALgq4SAADYCtKeEgAALIANBrARsQQA2AuirhIAADBELIABB/wBGDQwLIABBYGpB3gBLDRBBACgCsKeEgAAiA0EBaiIEQZ8BSw0QQQAgBDYCsKeEgAAgA0GRkoSAAGpBADoAACADQZCShIAAaiAAOgAAIAEgADoA8AEgAUHwAWpBARCAgICAAAwQC0G7hYSAAEG5BRCAgICAAAwOC0GakISAAEEOEICAgIAADA0LQaWChIAAQZcBEICAgIAADAwLQcSBhIAAQeAAEICAgIAADAsLQbCMhIAAQbABEICAgIAADAoLQaiLhIAAQQUQgICAgAAMCQtBgYGEgABBBxCAgICAAAwICxCKgICAAAwHC0Hii4SAAEHNABCAgICAAAwGC0HnjYSAAEEJEICAgIAADAULQfGNhIAAQRIQgICAgAAMBAtBACgCsKeEgAAiAEUNBCAAQY+ShIAAakEAOgAAQQAgAEF/ajYCsKeEgABB85GEgABBAxCAgICAAAwEC0G9g4SAAEEYEICAgIAADAILIABBwKeEgABqIQRBACEAA0AgBCAAaiEDIABBAWoiAiEAIAMtAAANAAsgBCACQX9qEICAgIAAIAFBCjoA8AEgAUHwAWpBARCAgICAAAwBCyABQQA6APABQQAhAAJAIAYgByAGQX9KGyIJQQJIDQBBACEAQQEhAgNAAkACQCACQQJPDQAgACEFDAELAkAgAEEBaiIFQZ8BTQ0AIAAhBQwBCyABQfABaiAAakEgOgAACwJAAkAgAUHAAWogAkECdGooAgAiAC0AACIEDQAgBSEADAELAkAgBUEBakGfAU0NACAFIQAMAQsgAEEBaiEDIAUhAANAIAFB8AFqIABqIAQ6AAAgAEEBaiEAIAMtAAAiBEUNASADQQFqIQMgAEGfAUkNAAsLIAJBAWoiAiAJRw0ACwsgAUHwAWogAGpBADoAAAJAIAZBf0wNACAGQQFqIgMgB04NAEEAIQACQCABQcABaiADQQJ0aigCACABQaABahCHgICAACICQQBIDQADQCABQaABaiAAaiEDIABBAWoiBCEAIAMtAAANAAsCQAJAAkAgAiABQaABaiAEQX9qEIiAgIAAIgBBf0oNACABQaABaiACQQAQiYCAgAAiAEEASA0BCyAAQawEbCIAKALkq4SAAEUNAQtBhI6EgABBExCAgICAAAwDCyAAQcCnhIAAakEgaiEAQQAhBAJAIAEtAPABIgJFDQAgAUHwAWpBAXIhBUEAIQQDQCAAIAQiA2ogAjoAACADQQFqIQQgBSADai0AACICDQALCyAAIARqQQA6AAADQCAALQAAIQMgAEEBaiIEIQAgAw0ACyAEQX9qQQo7AAAMAgtB4Y2EgABBDxCAgICAAAwBC0EAIQADQCABQfABaiAAaiEDIABBAWoiBCEAIAMtAAANAAsgAUHwAWogBEF/ahCAgICAACABQQo6AKABIAFBoAFqQQEQgICAgAALQQAhAEEAKAK0p4SAACABQfABahCEgICAAEGVgYSAAEEIEICAgIAAA0AgAUHwAWogAGohAyAAQQFqIgQhACADLQAADQALIAFB8AFqIARBf2oQgICAgABBvoGEgABBAhCAgICAAAsgAUHwA2okgICAgAALnQEBBH8jgICAgABBgAJrIgAkgICAgABB/ICEgABBBBCAgICAAEEAIQFBACgCtKeEgAAgABCEgICAAEGVgYSAAEEIEICAgIAAA0AgACABaiECIAFBAWoiAyEBIAItAAANAAsgACADQX9qEICAgIAAQb6BhIAAQQIQgICAgABBkJKEgABBACgCsKeEgAAQgICAgAAgAEGAAmokgICAgAAL6wMBCH8jgICAgABBoARrIgIkgICAgAACQAJAIAANACABQS87AAAMAQsgAkEAOgCgAkEAIQMCQCAAQQFIDQAgAkEBciEEIAJBoAJqQQFyIQUDQCACQS86AAAgAEGsBGwiAEHAp4SAAGohBgJAAkAgAC0AwKeEgAAiBw0AQQEhAAwBC0EBIQMDQCACIANqIAc6AAAgA0EBaiEAIAYgA2otAAAiB0UNASAAIQMgAEGfAkkNAAsLAkACQCACLQCgAiIIDQAgACEHDAELIAUhAyAAIQcgAEGeAksNAANAIAIgAGogCDoAACAAQQFqIQcgAy0AACIIRQ0BIANBAWohAyAAQZ4CSSEJIAchACAJDQALC0EAIQMgAiAHakEAOgAAAkAgAi0AACIHRQ0AQQAhAANAIAJBoAJqIABqIAc6AAAgAEEBaiIDQf4BSw0BIAQgAGohByADIQAgBy0AACIHQf8BcQ0ACwsgAkGgAmogA2pBADoAACAGKAKgBCIAQQBKDQALAkAgAi0AoAIiBw0AQQAhAwwBCyACQaACakEBciEIQQAhAANAIAEgAGogBzoAACAAQQFqIgNB/gFLDQEgCCAAaiEHIAMhACAHLQAAIgdB/wFxDQALCyABIANqQQA6AAALIAJBoARqJICAgIAAC6kBAQR/I4CAgIAAQRBrIgEkgICAgAACQAJAIABFDQBBACECA0AgAUECaiACaiAAIABBCm4iA0EKbGtBMHI6AAAgAkEBaiECIABBCUshBCADIQAgBA0ACyABQQJqQX9qIQADQCABIAAgAmotAAA6AA8gAUEPakEBEICAgIAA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AEEPakEBEICAgIAAIABBEGokgICAgAALBABBAAu8FAEHfyOAgICAAEGAAmsiACSAgICAAEGA6n0hAQNAIAFBnOCGgABqQQA2AgAgAUHw24aAAGpBADYCACABQcTXhoAAakEANgIAIAFBmNOGgABqQQA2AgAgAUHszoaAAGpBADYCACABQcDKhoAAakEANgIAIAFBlMaGgABqQQA2AgAgAUHowYaAAGpBADYCACABQeAiaiIBDQALQQAhAkEDIQNBgOp9IQECQAJAAkACQAJAA0ACQCABQejBhoAAaigCAA0AIAJBrARsQcCnhIAAaiEBIANBfWohAwwFCyABQZTGhoAAaigCAEUNAyABQcDKhoAAaigCAEUNAiABQezOhoAAaigCAEUNASADQQRqIQMgAkEEaiECIAFBsBFqIgENAAtBfyEDDAQLIAFBxMqGgABqIQEMAgsgAkECckGsBGxBwKeEgABqIQEgA0F/aiEDDAELIAJBAXJBrARsQcCnhIAAaiEBIANBfmohAwsgAUL/////HzcCoAQgAUEBNgKoBCABQQA6ACAgAUEAOgAAC0EAIQECQAJAAkACQANAAkAgAUHoq4SAAGooAgANACABQcCnhIAAaiEBDAQLAkAgAUGUsISAAGooAgBFDQAgAUHAtISAAGooAgBFDQIgAUHsuISAAGooAgBFDQMgAUGwEWoiAUGAlgJHDQEMBQsLIAFB7KuEgABqIQEMAgsgAUGYsISAAGohAQwBCyABQcS0hIAAaiEBCyABIAM2AqAEIAFCgYCAgBA3AqQEIAFBADoAICABQeLSuQM2AgALQQAhAkEDIQRBgOp9IQECQAJAAkACQAJAA0ACQCABQejBhoAAaigCAA0AIAJBrARsQcCnhIAAaiEBIARBfWohBAwFCyABQZTGhoAAaigCAEUNAyABQcDKhoAAaigCAEUNAiABQezOhoAAaigCAEUNASAEQQRqIQQgAkEEaiECIAFBsBFqIgENAAtBfyEEDAQLIAFBxMqGgABqIQEMAgsgAkECckGsBGxBwKeEgABqIQEgBEF/aiEEDAELIAJBAXJBrARsQcCnhIAAaiEBIARBfmohBAsgASADNgKgBCABQoGAgIAQNwKkBCABQQA6ACAgAUHl6I0DNgIAC0EAIQVBAyECQYDqfSEBAkACQAJAAkACQANAAkAgAUHowYaAAGooAgANACAFQawEbEHAp4SAAGohASACQX1qIQIMBQsgAUGUxoaAAGooAgBFDQMgAUHAyoaAAGooAgBFDQIgAUHszoaAAGooAgBFDQEgAkEEaiECIAVBBGohBSABQbARaiIBDQALQX8hAgwECyABQcTKhoAAaiEBDAILIAVBAnJBrARsQcCnhIAAaiEBIAJBf2ohAgwBCyAFQQFyQawEbEHAp4SAAGohASACQX5qIQILIAEgAzYCoAQgAUKBgICAEDcCpAQgAUEAOgAgIAFBADoABCABQejetasGNgIAC0EAIQNBAyEGQYDqfSEBAkACQAJAAkACQANAAkAgAUHowYaAAGooAgANACADQawEbEHAp4SAAGohASAGQX1qIQYMBQsgAUGUxoaAAGooAgBFDQMgAUHAyoaAAGooAgBFDQIgAUHszoaAAGooAgBFDQEgBkEEaiEGIANBBGohAyABQbARaiIBDQALQX8hBgwECyABQcTKhoAAaiEBDAILIANBAnJBrARsQcCnhIAAaiEBIAZBf2ohBgwBCyADQQFyQawEbEHAp4SAAGohASAGQX5qIQYLIAEgAjYCoAQgAUKBgICAEDcCpAQgAUEAOgAgIAFBADoABCABQfXmlZMHNgIAC0EAIQJBAyEDQYDqfSEBAkACQAJAAkACQANAAkAgAUHowYaAAGooAgANACACQawEbEHAp4SAAGohASADQX1qIQMMBQsgAUGUxoaAAGooAgBFDQMgAUHAyoaAAGooAgBFDQIgAUHszoaAAGooAgBFDQEgA0EEaiEDIAJBBGohAiABQbARaiIBDQALQX8hAwwECyABQcTKhoAAaiEBDAILIAJBAnJBrARsQcCnhIAAaiEBIANBf2ohAwwBCyACQQFyQawEbEHAp4SAAGohASADQX5qIQMLIAEgBDYCoAQgAUKAgICAEDcCpAQgAUEAOgAgIAFBADoABCABQe3e0aMGNgIACyADQawEbEHAp4SAAGohBUFJIQFB1wAhAwNAIAUgAWoiAkHYAGogAUHhkISAAGooAAA2AAAgAkHXAGogAzoAACABQeWQhIAAai0AACEDIAFBBWoiAiEBIAINAAtBACECIAVBADoAV0EDIQNBgOp9IQECQAJAAkACQAJAA0ACQCABQejBhoAAaigCAA0AIAJBrARsQcCnhIAAaiEBIANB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PiAgICAgIHByaW50IGZpbGUKICBta2RpciA8ZGlyPiAgICAgY3JlYXRlIGRpcmVjdG9yeQogIHRvdWNoIDxmaWxlPiAgICBjcmVhdGUgZW1wdHkgZmlsZQogIHJtIDxwYXRoPiAgICAgICByZW1vdmUgZmlsZSBvciBlbXB0eSBkaXJlY3RvcnkKICBkbWVzZyAgICAgICAgICAgYm9vdCBsb2cKICBwcyAgICAgICAgICAgICAgcHJvY2VzcyBsaXN0CiAgZnJlZSAgICAgICAgICAgIG1lbW9yeSByZXBvcnQKICB3aG9hbWkgICAgICAgICAgY3VycmVudCB1c2VyCiAgZGF0ZSAgICAgICAgICAgIGhvc3QgY2xvY2sgKG1zIHNpbmNlIGVwb2NoKQogIGNsZWFyICAgICAgICAgICBjbGVhciBzY3JlZW4KICB2ZXIgICAgICAgICAgICAgTm9kZURPUyB2ZXJzaW9uCiAgbmVvZmV0Y2ggICAgICAgIHN5c3RlbSBzdW1tYXJ5CiAgY2xhd2QgICAgICAgICAgIG1lZXQgQ2xhd2QKICBtdXMgICAgICAgICAgICAgbWVldCBNdXMKAGFscmVhZHkgZXhpc3RzCgAgICAgcm9vdEBub2RlZG9zOi91c3Ivc3JjL25vZGVkb3MKAHVzZXIKAHJhbWZzMDogNjQgbm9kZXMsIGluLWtlcm5lbCBmaWxlc3lzdGVtCgByYW1mcyBmdWxsCgAgIFBJRCBUVFkgICAgICBUSU1FIENNRAogICAgMSA/ICAgICAgICAwOjAwIGtlcm5lbAogICAgMiB0dHkwICAgICAwOjAwIHNoZWxsCgBOb2RlRE9TIDAuMS4xICh3YXNtMzIpCktlcm5lbDogQzExIGZyZWVzdGFuZGluZyAtPiBXZWJBc3NlbWJseQpTaGVsbDogYnVpbHQtaW4sIFJBTUZTOiBpbi1rZXJuZWwKSG9zdDogYnJvd3NlciB0ZXJtaW5hbCwgcGhvbmUtZmlyc3QKVGVhbTogdXNlciArIE11cyArIENsYXVkZSArIENoYXRHUFQgKyBLaW1pCgBlY2hvOiBiYWQgcGF0aAoAcm06IGNhbm5vdCByZW1vdmUKAGVjaG86IGNhbm5vdCB3cml0ZQoAY3B1MDogV2ViQXNzZW1ibHkgdmlydHVhbCBDUFUsIDEgY29yZQoAY2F0OiBubyBzdWNoIGZpbGUKADogY29tbWFuZCBub3QgZm91bmQKAE5vZGVET1MKAF5DCgB1c2FnZTogbWtkaXIgPGRpcj4KAHVzYWdlOiBybSA8cGF0aD4KAHVzYWdlOiBjYXQgPGZpbGU+CgB1c2FnZTogdG91Y2ggPGZpbGU+CgAKTm9kZURPUyAwLjEuMSAod2FzbTMyKSAjMTogTW9uIERlYyAyOCAyMzowMzowMCBKU1QgMjAyNgoATm9kZURPUyBub2RlZG9zIDAuMS4wIHdhc20zMgoATm9kZURPUyAwLjEuMQoAV2VsY29tZSB0byBOb2RlRE9TIDAuMS4xClR5cGUgJ2hlbHAnIHRvIGxpc3QgY29tbWFuZHMuCgBob3N0MDogYnJvd3NlciBicmlkZ2UgKHRlcm1fd3JpdGUsIGNsb2NrX21zKQoAIChzZWNvbmRzKQoAYXZhaWwgbWVtID0gNjcxMDg4NjQgKDY0IE1CKQoAcmVhbCBtZW0gID0gNjcxMDg4NjQgKDY0IE1CKQoAU3RhcnRpbmcgL2V0Yy9yYyAuLi4gZG9uZQoKAAggCAAA8AEEbmFtZQAMC2tlcm5lbC53YXNtAboBDQAPaG9zdF90ZXJtX3dyaXRlAQ1ob3N0X2Nsb2NrX21zAhFrZXJuZWxfaW5wdXRfYnl0ZQMLcmVkcmF3X2xpbmUECmZzX3BhdGhfb2YFCWtfcHV0dWludAYKZnNfcmVzb2x2ZQcPZnNfc3BsaXRfcGFyZW50CAhmc19jaGlsZAkIZnNfYWxsb2MKDnByaW50X2Jvb3RfbG9nCxJrZXJuZWxfYWJpX3ZlcnNpb24MC2tlcm5lbF9ib290BxIBAA9fX3N0YWNrX3BvaW50ZXIJCgEABy5yb2RhdGEAZwlwcm9kdWNlcnMBDHByb2Nlc3NlZC1ieQEMVWJ1bnR1IGNsYW5nQDIzLjEuOCAoKysyMDI2MTIwMTA3NDAyNSswN2QxZWVkNzgzZjMtMX5leHAxfjIwMjYxMjAxMTk0MDM2LjEwNCkAlAEPdGFyZ2V0X2ZlYXR1cmVzCCsLYnVsay1tZW1vcnkrD2J1bGstbWVtb3J5LW9wdCsWY2FsbC1pbmRpcmVjdC1vdmVybG9uZysKbXVsdGl2YWx1ZSsPbXV0YWJsZS1nbG9iYWxzKxNub250cmFwcGluZy1mcHRvaW50Kw9yZWZlcmVuY2UtdHlwZXMrCHNpZ24tZXh0";</script>
+<script>
+// NodeDOS host bridge: browser hardware only.
+// Shell, commands, filesystem and OS policy remain in kernel.wasm.
+"use strict";
+
+const termEl = document.getElementById("term");
+const screenEl = document.getElementById("screen");
+const kbd = document.getElementById("kbd");
+
+const MAX_ROWS = 500;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder("utf-8");
+
+/* --- terminal renderer: rows, cursor and a deliberately small ANSI subset --- */
+const rows = [];
+let cursorRow = 0;
+let cursorCol = 0;
+let escapeState = 0; // 0 normal, 1 ESC, 2 CSI (ESC [)
+let csiParams = "";
+let renderScheduled = false;
+let followTail = true;
+
+function makeRow() {
+  const el = document.createElement("div");
+  el.className = "term-row";
+
+  const leftNode = document.createTextNode("");
+  const cursorNode = document.createElement("span");
+  cursorNode.className = "cursor";
+  cursorNode.setAttribute("aria-hidden", "true");
+  const rightNode = document.createTextNode("");
+  el.append(leftNode, cursorNode, rightNode);
+  termEl.appendChild(el);
+
+  const row = {
+    el,
+    leftNode,
+    cursorNode,
+    rightNode,
+    text: "",
+    left: "",
+    right: "",
+    hasCursor: false,
+    dirty: true,
+  };
+  rows.push(row);
+  return row;
+}
+
+// A first row is needed for the host's own loading/error messages before boot.
+makeRow();
+
+function scheduleRender() {
+  if (renderScheduled) return;
+  renderScheduled = true;
+  requestAnimationFrame(flushRender);
+}
+
+// No row creation, string joining, node creation or DOM reconstruction here.
+function flushRender() {
+  renderScheduled = false;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row.dirty) continue;
+    row.leftNode.data = row.left;
+    row.rightNode.data = row.right;
+    row.cursorNode.hidden = !row.hasCursor;
+    row.dirty = false;
+  }
+  if (followTail) screenEl.scrollTop = screenEl.scrollHeight;
+}
+
+function resetTerminal() {
+  while (termEl.firstChild) termEl.removeChild(termEl.firstChild);
+  rows.length = 0;
+  cursorRow = 0;
+  cursorCol = 0;
+  makeRow();
+  const row = rows[0];
+  row.hasCursor = true;
+  row.dirty = true;
+  scheduleRender();
+}
+
+function ensureCursorRow() {
+  while (cursorRow >= rows.length) makeRow();
+}
+
+function lineFeed() {
+  const row = rows[cursorRow];
+  if (row) {
+    row.left = row.text;
+    row.right = "";
+    row.hasCursor = false;
+    row.dirty = true;
+  }
+
+  if (cursorRow === rows.length - 1 && rows.length >= MAX_ROWS) {
+    // Recycle the oldest DOM row instead of allocating/removing nodes forever.
+    const recycled = rows.shift();
+    if (recycled.el.parentNode === termEl) termEl.removeChild(recycled.el);
+    cursorRow--;
+    recycled.text = "";
+    recycled.left = "";
+    recycled.right = "";
+    recycled.hasCursor = false;
+    recycled.dirty = true;
+    rows.push(recycled);
+    termEl.appendChild(recycled.el);
+    cursorRow++;
+  } else {
+    cursorRow++;
+    ensureCursorRow();
+  }
+  cursorCol = 0;
+}
+
+function previousCodePointStart(text, index) {
+  let start = index - 1;
+  const low = text.charCodeAt(start);
+  if (low >= 0xdc00 && low <= 0xdfff && start > 0) {
+    const high = text.charCodeAt(start - 1);
+    if (high >= 0xd800 && high <= 0xdbff) start--;
+  }
+  return start;
+}
+
+function writeCharacter(ch) {
+  const row = rows[cursorRow];
+  if (!row) return;
+
+  // cursorCol is a UTF-16 offset; surrogate pairs are replaced as one code point.
+  const oldLength = cursorCol < row.text.length
+    ? (row.text.charCodeAt(cursorCol) >= 0xd800 &&
+       row.text.charCodeAt(cursorCol) <= 0xdbff &&
+       row.text.charCodeAt(cursorCol + 1) >= 0xdc00 &&
+       row.text.charCodeAt(cursorCol + 1) <= 0xdfff ? 2 : 1)
+    : 0;
+  const gap = cursorCol > row.text.length
+    ? " ".repeat(cursorCol - row.text.length)
+    : "";
+  const offset = Math.min(cursorCol, row.text.length);
+  row.text = row.text.slice(0, offset) + gap + ch + row.text.slice(offset + oldLength);
+  cursorCol = offset + gap.length + ch.length;
+}
+
+function eraseLine(params) {
+  const row = rows[cursorRow];
+  if (!row) return false;
+  const mode = params === "" ? 0 : Number(params);
+  if (mode === 0) {
+    row.text = row.text.slice(0, cursorCol);
+    return true;
+  }
+  if (mode === 2) {
+    // Erase the row without moving the cursor column.
+    row.text = " ".repeat(cursorCol);
+    return true;
+  }
+  return false;
+}
+
+function finalizeCursorRow() {
+  const row = rows[cursorRow];
+  if (!row) return;
+  row.left = row.text;
+  row.right = "";
+  row.hasCursor = false;
+  row.dirty = true;
+}
+
+function executeCSI(finalChar, params) {
+  if (finalChar === "J" && params === "2") {
+    // The kernel normally follows ED2 with CUP; resetting here is convenient
+    // and matches the current NodeDOS clear-screen sequence.
+    resetTerminal();
+    return true;
+  }
+  if (finalChar === "H" && (params === "" || params === "1" || params === "1;1")) {
+    finalizeCursorRow();
+    cursorRow = 0;
+    cursorCol = 0;
+    ensureCursorRow();
+    return true;
+  }
+  if (finalChar === "K") return eraseLine(params);
+  return false;
+}
+
+function termWrite(text) {
+  if (!text) return;
+  const previousActiveRow = rows[cursorRow] || null;
+  let changed = false;
+
+  for (const ch of text) {
+    if (escapeState === 1) {
+      escapeState = ch === "[" ? 2 : 0;
+      csiParams = "";
+      continue;
+    }
+
+    if (escapeState === 2) {
+      if ((ch >= "0" && ch <= "9") || ch === ";") {
+        // Bound malformed escape sequences; unsupported ones are discarded.
+        if (csiParams.length < 16) csiParams += ch;
+        else escapeState = 0;
+        continue;
+      }
+      escapeState = 0;
+      if (executeCSI(ch, csiParams)) changed = true;
+      csiParams = "";
+      continue;
+    }
+
+    if (ch === "\x1b") {
+      escapeState = 1;
+      continue;
+    }
+    if (ch === "\n") {
+      lineFeed();
+      changed = true;
+      continue;
+    }
+    if (ch === "\r") {
+      cursorCol = 0;
+      changed = true;
+      continue;
+    }
+    if (ch === "\b") {
+      if (cursorCol > 0) {
+        cursorCol = previousCodePointStart(rows[cursorRow].text, cursorCol);
+      }
+      changed = true;
+      continue;
+    }
+    if (ch === "\t") {
+      const nextStop = (Math.floor(cursorCol / 8) + 1) * 8;
+      while (cursorCol < nextStop) writeCharacter(" ");
+      changed = true;
+      continue;
+    }
+    if (ch.charCodeAt(0) < 0x20 || ch === "\x7f") continue;
+
+    writeCharacter(ch);
+    changed = true;
+  }
+
+  const activeRow = rows[cursorRow] || null;
+  if (previousActiveRow && previousActiveRow !== activeRow &&
+      previousActiveRow.el.parentNode === termEl) {
+    previousActiveRow.left = previousActiveRow.text;
+    previousActiveRow.right = "";
+    previousActiveRow.hasCursor = false;
+    previousActiveRow.dirty = true;
+  }
+
+  if (activeRow) {
+    activeRow.left = activeRow.text.slice(0, cursorCol);
+    activeRow.right = activeRow.text.slice(cursorCol);
+    activeRow.hasCursor = true;
+    activeRow.dirty = true;
+    changed = true;
+  }
+
+  if (changed) scheduleRender();
+}
+
+/* --- WebAssembly boundary --- */
+let kernel = null;
+let wasmBytes = null;
+let wasmBuffer = null;
+
+function sendByte(byte) {
+  if (kernel) kernel.exports.kernel_input_byte(byte & 0xff);
+}
+
+function sendText(text) {
+  if (!kernel || !text) return;
+  const bytes = encoder.encode(text);
+  for (let i = 0; i < bytes.length; i++) {
+    kernel.exports.kernel_input_byte(bytes[i]);
+  }
+}
+
+async function loadKernelBytes() {
+  if (window.NODEDOS_KERNEL_B64) {
+    const binary = atob(window.NODEDOS_KERNEL_B64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+
+  const response = await fetch("../build/kernel.wasm");
+  if (!response.ok) throw new Error("kernel.wasm not found");
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+function focusKbd() {
+  kbd.focus({ preventScroll: true });
+}
+
+kbd.addEventListener("focus", () => screenEl.classList.add("keyboard-focus"));
+kbd.addEventListener("blur", () => screenEl.classList.remove("keyboard-focus"));
+
+async function boot() {
+  termWrite("NodeDOS host: loading kernel.wasm ...\n");
+  try {
+    const bytes = await loadKernelBytes();
+    let instance;
+    const imports = {
+      host: {
+        term_write: (ptr, len) => {
+          const memoryBuffer = instance.exports.memory.buffer;
+          if (memoryBuffer !== wasmBuffer) {
+            wasmBuffer = memoryBuffer;
+            wasmBytes = new Uint8Array(memoryBuffer);
+          }
+          const start = ptr >>> 0;
+          const length = len >>> 0;
+          if (start + length > wasmBytes.byteLength) {
+            throw new RangeError("kernel term_write range is outside WASM memory");
+          }
+          const chunk = decoder.decode(wasmBytes.subarray(start, start + length), { stream: true });
+          termWrite(chunk);
+        },
+        clock_ms: () => Date.now(),
+      },
+    };
+
+    const result = await WebAssembly.instantiate(bytes, imports);
+    instance = result.instance;
+    kernel = instance;
+    decoder.decode(); // Flush any incomplete UTF-8 sequence from the previous stream.
+    resetTerminal();
+    instance.exports.kernel_boot();
+  } catch (error) {
+    termWrite("\nPANIC: cannot load kernel: " + error.message + "\n");
+    termWrite("Build it with `make` and serve the repo root over HTTP.\n");
+  }
+
+  // Avoid opening the mobile keyboard on page load; desktop gets immediate typing.
+  if (!window.matchMedia || !window.matchMedia("(pointer: coarse)").matches) {
+    focusKbd();
+  }
+}
+
+/* --- physical and soft keyboard input --- */
+screenEl.addEventListener("click", focusKbd);
+
+kbd.addEventListener("keydown", (event) => {
+  if (event.isComposing) return;
+  const key = event.key;
+
+  if (key === "Enter") {
+    event.preventDefault();
+    sendByte(10);
+  } else if (key === "Backspace") {
+    event.preventDefault();
+    sendByte(127);
+  } else if (key === "Tab") {
+    event.preventDefault();
+    sendByte(9);
+  } else if (key === "Escape") {
+    event.preventDefault();
+    sendByte(27);
+  } else if (key === "ArrowUp") {
+    event.preventDefault();
+    sendText("\x1b[A");
+  } else if (key === "ArrowDown") {
+    event.preventDefault();
+    sendText("\x1b[B");
+  } else if (event.ctrlKey && (key === "c" || key === "C")) {
+    event.preventDefault();
+    sendByte(3);
+  } else if (event.ctrlKey && (key === "l" || key === "L")) {
+    event.preventDefault();
+    sendByte(12);
+  } else if (key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    event.preventDefault();
+    sendText(key);
+  }
+});
+
+// Android keyboards may emit keyCode 229 and deliver text through input instead.
+kbd.addEventListener("input", (event) => {
+  if (event.isComposing) {
+    kbd.value = "";
+    return;
+  }
+  if (event.inputType === "deleteContentBackward") {
+    sendByte(127);
+  } else if (event.inputType === "insertLineBreak" || event.inputType === "insertParagraph") {
+    sendByte(10);
+  } else if (event.data) {
+    sendText(event.data);
+  } else if (kbd.value) {
+    sendText(kbd.value);
+  }
+  kbd.value = "";
+});
+
+for (const button of document.querySelectorAll("#keys button")) {
+  button.addEventListener("click", () => {
+    const key = button.dataset.key;
+    if (key === "esc") sendByte(27);
+    else if (key === "tab") sendByte(9);
+    else if (key === "ctrl-c") sendByte(3);
+    else if (key === "up") sendText("\x1b[A");
+    else if (key === "down") sendText("\x1b[B");
+    else if (key === "enter") sendByte(10);
+    focusKbd();
+  });
+}
+
+for (const button of document.querySelectorAll("#actions button")) {
+  button.addEventListener("click", () => {
+    sendText(button.dataset.cmd + "\n");
+    focusKbd();
+  });
+}
+
+/* --- visual viewport: resize the terminal above the soft keyboard --- */
+function updateViewportHeight() {
+  if (!window.visualViewport) return;
+  document.documentElement.style.setProperty(
+    "--app-height",
+    window.visualViewport.height + "px",
+  );
+}
+
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", updateViewportHeight, { passive: true });
+  updateViewportHeight();
+}
+
+screenEl.addEventListener("scroll", () => {
+  const remaining = screenEl.scrollHeight - screenEl.scrollTop - screenEl.clientHeight;
+  followTail = remaining < 24;
+}, { passive: true });
+
+/* --- boot menu: NodeDOS now, FreeDOS when the DOSBox image lands --- */
+const bootMenu = document.getElementById("bootmenu");
+const bootNote = document.getElementById("boot-note");
+let booted = false;
+function startNodeDOS() {
+  if (booted) return;
+  booted = true;
+  bootMenu.hidden = true;
+  boot();
+}
+document.getElementById("boot-nodedos").addEventListener("click", startNodeDOS);
+document.getElementById("boot-freedos").addEventListener("click", () => {
+  bootNote.textContent =
+    "FreeDOS needs a DOSBox/js-dos emulator + disk image (several MB). " +
+    "Planned as a separate boot entry; NodeDOS is ready now.";
+});
+document.addEventListener("keydown", (e) => {
+  if (booted) return;
+  if (e.key === "1" || e.key === "Enter") startNodeDOS();
+  else if (e.key === "2") document.getElementById("boot-freedos").click();
+});
+
+</script>
+</body>
+</html>

@@ -1,0 +1,50 @@
+# NodeDOS
+
+A mini operating system that runs entirely in the browser, in the spirit of
+FreeDOS / FreeBSD / NetBSD.
+
+- Kernel written in C11 (freestanding, no libc, no Emscripten), compiled to
+  WebAssembly with `clang --target=wasm32 -nostdlib`.
+- Programs are separate WASM modules, each with its own linear memory.
+- Custom terminal, custom shell, custom coreutils, custom journaling
+  filesystem (NodeFS).
+- No GUI windows, no icons. Terminal only.
+- Phone-first performance, then desktop.
+
+## Roles
+
+- Product owner / final reviewer: the user (phone only for now).
+- Chief orchestrator / reviewer / build engineer: Muse (Мус).
+- Kernel architecture: Claude.
+- Filesystem: Mistral / Qwen / GLM.
+- Research, docs, test plan: Kimi.
+- HTML host site: ChatGPT.
+
+## Layout
+
+```text
+kernel/     kernel in C
+libc/       minimal custom libc
+shell/      shell
+coreutils/  user programs
+fs/         NodeFS + fsck
+host/       HTML/CSS/JS browser shell (no OS logic in JS)
+include/    syscall ABI headers
+tests/      unit tests (native + WASM under Node)
+docs/       specifications
+```
+
+## Build
+
+```sh
+make        # builds build/kernel.wasm
+make test   # builds and runs the smoke test under Node
+```
+
+## Roadmap
+
+- v0.1 — boots: BSD-style boot log, terminal, shell, RAMFS.
+- v0.2 — processes as WASM modules, syscall ABI v1, scheduler, pipes.
+- v0.3 — NodeFS: journal, CRC32C, fsck, disk image import/export.
+- v0.4 — editor, shell scripts, /etc/rc, users and permissions.
+- v0.5+ — network bridge, package manager, program SDK.
