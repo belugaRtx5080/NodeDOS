@@ -449,9 +449,8 @@ function startNodeDOS() {
 }
 document.getElementById("boot-nodedos").addEventListener("click", startNodeDOS);
 document.getElementById("boot-freedos").addEventListener("click", () => {
-  bootNote.textContent =
-    "FreeDOS needs a DOSBox/js-dos emulator + disk image (several MB). " +
-    "Planned as a separate boot entry; NodeDOS is ready now.";
+  bootNote.textContent = "Opening original FreeDOS 1.4 in a separate page (js-dos emulator)...";
+  window.open("freedos.html", "_blank");
 });
 document.addEventListener("keydown", (e) => {
   if (booted) return;

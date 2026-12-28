@@ -48,3 +48,17 @@ make test   # builds and runs the smoke test under Node
 - v0.3 — NodeFS: journal, CRC32C, fsck, disk image import/export.
 - v0.4 — editor, shell scripts, /etc/rc, users and permissions.
 - v0.5+ — network bridge, package manager, program SDK.
+
+## v0.2.0
+
+Shell pipelines (`|`), redirects (`>`, `>>`), command sequences
+(`;`, `&&`, `||`), environment variables (`export`, `$VAR`, `$?`),
+Tab completion, and new commands: `grep`, `wc`, `head`, `tail`, `cp`,
+`mv`, `tree`, `history`, `env`, `uptime`, `calc`.
+
+## FreeDOS
+
+`dist/freedos.html` boots the original FreeDOS 1.4 floppy image in the
+js-dos (DOSBox) emulator, as a separate page from the boot menu.
+Rebuild it with `python3 tools/make_freedos.py` after placing the
+official `144m/x86BOOT.img` at `freedos/freedos-1.4-boot.img`.

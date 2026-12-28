@@ -40,13 +40,26 @@ WebAssembly.instantiate(bytes, imports).then((result) => {
   type("clawd\n");
   type("mus\n");
   type("neofetch\n");
+  type("echo hello pipe | grep pipe\n");
+  type("cat readme.txt | wc\n");
+  type("export NAME=nodedos\n");
+  type("echo $NAME $HOME\n");
+  type("calc 2+3*4\n");
+  type("false || echo recovered\n");
+  type("true && echo ok-chain\n");
+  type("echo one > log.txt\n");
+  type("echo two >> log.txt\n");
+  type("cat log.txt\n");
+  type("cp log.txt copy.txt\n");
+  type("tree\n");
+  type("uptime\n");
   type("nosuchcmd\n");
 
   process.stdout.write(output);
   console.log(`boot_rc=${rc} kernel.wasm=${bytes.length} bytes`);
 
   const expect = [
-    "NodeDOS 0.1.1",
+    "NodeDOS 0.2.0",
     "Welcome to NodeDOS",
     "nodedos:/home/user% ",
     "commands:",
@@ -56,6 +69,14 @@ WebAssembly.instantiate(bytes, imports).then((result) => {
     "/home/user/test",
     "Clawd, kernel crab",
     "Mus, chief orchestrator",
+    "hello pipe",
+    "nodedos /home/user",
+    "14",
+    "recovered",
+    "ok-chain",
+    "one",
+    "two",
+    "copy.txt",
     "nosuchcmd: command not found",
   ];
   let failed = false;

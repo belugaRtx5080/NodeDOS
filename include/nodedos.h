@@ -9,8 +9,8 @@
 
 #define NODEDOS_ABI_VERSION 0
 #define NODEDOS_VERSION_MAJOR 0
-#define NODEDOS_VERSION_MINOR 1
-#define NODEDOS_VERSION_PATCH 1
+#define NODEDOS_VERSION_MINOR 2
+#define NODEDOS_VERSION_PATCH 0
 
 /* Host imports: implemented by the browser shell (host.js).
  * The kernel must never assume more than these primitives. */

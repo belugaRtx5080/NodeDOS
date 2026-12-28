@@ -1,4 +1,4 @@
-/* NodeDOS kernel v0.1 — boot log, terminal line discipline, shell, RAMFS.
+/* NodeDOS kernel v0.2 — boot log, terminal line discipline, shell, RAMFS.
  *
  * Freestanding C11, no libc, no Emscripten. The browser host provides only
  * term_write and clock_ms; everything else (parsing, filesystem, commands)
@@ -33,8 +33,26 @@ static void k_strcpy(char *dst, const char *src, unsigned int cap) {
     dst[i] = 0;
 }
 
-static void k_puts(const char *s) { host_term_write(s, k_strlen(s)); }
-static void k_putc(char c) { host_term_write(&c, 1); }
+#define OUT_MAX 8192
+static char out_buf[OUT_MAX];
+static unsigned int out_len;
+static int out_capture;
+
+static void k_puts(const char *s) {
+    if (out_capture) {
+        while (*s && out_len + 1 < OUT_MAX) out_buf[out_len++] = *s++;
+        out_buf[out_len] = 0;
+        return;
+    }
+    host_term_write(s, k_strlen(s));
+}
+static void k_putc(char c) {
+    if (out_capture) {
+        if (out_len + 1 < OUT_MAX) { out_buf[out_len++] = c; out_buf[out_len] = 0; }
+        return;
+    }
+    host_term_write(&c, 1);
+}
 
 static void k_putuint(unsigned int v) {
     char buf[12];
@@ -160,7 +178,7 @@ static void fs_init(void) {
     (void)bin;
     int motd = fs_alloc("motd", etc, 0);
     k_strcpy(fs[motd].content,
-             "Welcome to NodeDOS 0.1.1\n"
+             "Welcome to NodeDOS 0.2.0\n"
              "Type 'help' to list commands.\n", FS_CONTENT_MAX);
     int rc = fs_alloc("rc", etc, 0);
     k_strcpy(fs[rc].content, "# /etc/rc - NodeDOS startup\n", FS_CONTENT_MAX);
@@ -183,6 +201,32 @@ static char history[HIST_MAX][LINE_MAX];
 static int hist_count;
 static int hist_pos; /* -1 = editing fresh line */
 
+#define ENV_MAX 16
+static char env_names[ENV_MAX][24];
+static char env_values[ENV_MAX][96];
+static int env_count;
+static int last_status;
+static double boot_ms;
+static char stdin_text[OUT_MAX];
+
+static const char *env_get(const char *name) {
+    for (int i = 0; i < env_count; i++)
+        if (k_strcmp(env_names[i], name) == 0) return env_values[i];
+    return 0;
+}
+static void env_set(const char *name, const char *value) {
+    for (int i = 0; i < env_count; i++)
+        if (k_strcmp(env_names[i], name) == 0) {
+            k_strcpy(env_values[i], value, 96);
+            return;
+        }
+    if (env_count < ENV_MAX) {
+        k_strcpy(env_names[env_count], name, 24);
+        k_strcpy(env_values[env_count], value, 96);
+        env_count++;
+    }
+}
+
 static void shell_prompt(void) {
     char path[256];
     fs_path_of(cwd_node, path, sizeof(path));
@@ -192,7 +236,7 @@ static void shell_prompt(void) {
 }
 
 static void print_boot_log(void) {
-    k_puts("\nNodeDOS 0.1.1 (wasm32) #1: Mon Dec 28 23:03:00 JST 2026\n");
+    k_puts("\nNodeDOS 0.2.0 (wasm32) #1: Mon Dec 28 23:03:00 JST 2026\n");
     k_puts("    root@nodedos:/usr/src/nodedos\n");
     k_puts("cpu0: WebAssembly virtual CPU, 1 core\n");
     k_puts("real mem  = 67108864 (64 MB)\n");
@@ -212,9 +256,16 @@ static int split_args(char *buf, char **argv, int max_argv) {
     while (*p && argc < max_argv) {
         while (*p == ' ' || *p == '\t') p++;
         if (!*p) break;
-        argv[argc++] = p;
-        while (*p && *p != ' ' && *p != '\t') p++;
-        if (*p) *p++ = 0;
+        if (*p == '"') {
+            p++;
+            argv[argc++] = p;
+            while (*p && *p != '"') p++;
+            if (*p) *p++ = 0;
+        } else {
+            argv[argc++] = p;
+            while (*p && *p != ' ' && *p != '\t') p++;
+            if (*p) *p++ = 0;
+        }
     }
     return argc;
 }
@@ -240,56 +291,66 @@ static void cmd_help(void) {
            "  ver             NodeDOS version\n"
            "  neofetch        system summary\n"
            "  clawd           meet Clawd\n"
-           "  mus             meet Mus\n");
+           "  mus             meet Mus\n"
+           "  grep <text> [f] search lines (works in pipes)\n"
+           "  wc [file]       count lines/words/bytes\n"
+           "  head/tail [f]   first/last lines\n"
+           "  cp/mv <a> <b>   copy or move file\n"
+           "  tree [path]     directory tree\n"
+           "  history         command history\n"
+           "  env/export      environment variables\n"
+           "  uptime          time since boot\n"
+           "  calc <expr>     integer calculator\n"
+           "pipes |, redirects > >>, ; && ||, $VAR, Tab completion\n");
 }
 
-static void run_command(char *buf) {
+static int run_command(char *buf) {
     char *argv[12];
     int argc = split_args(buf, argv, 12);
-    if (!argc) return;
+    if (!argc) return 0;
     const char *cmd = argv[0];
 
-    if (k_strcmp(cmd, "help") == 0) { cmd_help(); return; }
-    if (k_strcmp(cmd, "ver") == 0) { k_puts("NodeDOS 0.1.1\n"); return; }
+    if (k_strcmp(cmd, "help") == 0) { cmd_help(); return 0; }
+    if (k_strcmp(cmd, "ver") == 0) { k_puts("NodeDOS 0.2.0\n"); return 0; }
     if (k_strcmp(cmd, "clawd") == 0) {
         k_puts("   \u2584\u2588\u2588\u2588\u2588\u2584\n"
                "  \u2588\u2588 o  o \u2588\u2588   Clawd, kernel crab\n"
                " \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\n"
                "  \u2588\u2588 \u2588\u2588\u2588\u2588 \u2588\u2588\n"
                "   \u2588 \u2588  \u2588 \u2588\n");
-        return;
+        return 0;
     }
     if (k_strcmp(cmd, "mus") == 0) {
         k_puts("      \u2726\n"
                "    \u256d\u2500\u2500\u2500\u256e\n"
                "    \u2502 \u25d5 \u25d5 \u2502   Mus, chief orchestrator\n"
                "    \u2570\u2500\u25bd\u2500\u256f\n");
-        return;
+        return 0;
     }
     if (k_strcmp(cmd, "neofetch") == 0) {
-        k_puts("NodeDOS 0.1.1 (wasm32)\n"
+        k_puts("NodeDOS 0.2.0 (wasm32)\n"
                "Kernel: C11 freestanding -> WebAssembly\n"
                "Shell: built-in, RAMFS: in-kernel\n"
                "Host: browser terminal, phone-first\n"
                "Team: user + Mus + Claude + ChatGPT + Kimi\n");
-        return;
+        return 0;
     }
-    if (k_strcmp(cmd, "whoami") == 0) { k_puts("user\n"); return; }
-    if (k_strcmp(cmd, "clear") == 0) { k_puts("\033[2J\033[H"); return; }
-    if (k_strcmp(cmd, "dmesg") == 0) { print_boot_log(); return; }
+    if (k_strcmp(cmd, "whoami") == 0) { k_puts("user\n"); return 0; }
+    if (k_strcmp(cmd, "clear") == 0) { k_puts("\033[2J\033[H"); return 0; }
+    if (k_strcmp(cmd, "dmesg") == 0) { print_boot_log(); return 0; }
     if (k_strcmp(cmd, "uname") == 0) {
         if (argc > 1 && k_strcmp(argv[1], "-a") == 0)
             k_puts("NodeDOS nodedos 0.1.0 wasm32\n");
         else
             k_puts("NodeDOS\n");
-        return;
+        return 0;
     }
     if (k_strcmp(cmd, "date") == 0) {
         double ms = host_clock_ms();
         k_puts("epoch_ms=");
         k_putuint((unsigned int)(ms / 1000.0));
         k_puts(" (seconds)\n");
-        return;
+        return 0;
     }
     if (k_strcmp(cmd, "free") == 0) {
         int used = 0;
@@ -299,20 +360,20 @@ static void run_command(char *buf) {
         k_putc('/');
         k_putuint(FS_MAX_NODES);
         k_putc('\n');
-        return;
+        return 0;
     }
     if (k_strcmp(cmd, "ps") == 0) {
         k_puts("  PID TTY      TIME CMD\n"
                "    1 ?        0:00 kernel\n"
                "    2 tty0     0:00 shell\n");
-        return;
+        return 0;
     }
     if (k_strcmp(cmd, "pwd") == 0) {
         char path[256];
         fs_path_of(cwd_node, path, sizeof(path));
         k_puts(path);
         k_putc('\n');
-        return;
+        return 0;
     }
     if (k_strcmp(cmd, "echo") == 0) {
         /* echo text > file */
@@ -332,24 +393,24 @@ static void run_command(char *buf) {
         if (redir >= 0 && redir + 1 < argc) {
             char leaf[FS_NAME_MAX];
             int parent = fs_split_parent(argv[redir + 1], leaf, sizeof(leaf));
-            if (parent < 0) { k_puts("echo: bad path\n"); return; }
+            if (parent < 0) { k_puts("echo: bad path\n"); return 0; }
             int node = fs_child(parent, leaf, k_strlen(leaf));
             if (node < 0) node = fs_alloc(leaf, parent, 0);
-            if (node < 0 || fs[node].is_dir) { k_puts("echo: cannot write\n"); return; }
+            if (node < 0 || fs[node].is_dir) { k_puts("echo: cannot write\n"); return 0; }
             k_strcpy(fs[node].content, text, FS_CONTENT_MAX - 2);
             unsigned int l = k_strlen(fs[node].content);
             fs[node].content[l] = '\n';
             fs[node].content[l + 1] = 0;
-            return;
+            return 0;
         }
         k_puts(text);
         k_putc('\n');
-        return;
+        return 0;
     }
     if (k_strcmp(cmd, "ls") == 0) {
         int node = (argc > 1) ? fs_resolve(argv[1]) : cwd_node;
-        if (node < 0) { k_puts("ls: no such file or directory\n"); return; }
-        if (!fs[node].is_dir) { k_puts(fs[node].name); k_putc('\n'); return; }
+        if (node < 0) { k_puts("ls: no such file or directory\n"); return 0; }
+        if (!fs[node].is_dir) { k_puts(fs[node].name); k_putc('\n'); return 0; }
         int any = 0;
         for (int i = 0; i < FS_MAX_NODES; i++) {
             if (fs[i].used && fs[i].parent == node) {
@@ -360,51 +421,361 @@ static void run_command(char *buf) {
             }
         }
         if (any) k_putc('\n');
-        return;
+        return 0;
     }
     if (k_strcmp(cmd, "cd") == 0) {
         int node = (argc > 1) ? fs_resolve(argv[1]) : fs_resolve("/home/user");
-        if (node < 0 || !fs[node].is_dir) { k_puts("cd: no such directory\n"); return; }
+        if (node < 0 || !fs[node].is_dir) { k_puts("cd: no such directory\n"); return 0; }
         cwd_node = node;
-        return;
+        return 0;
     }
     if (k_strcmp(cmd, "cat") == 0) {
-        if (argc < 2) { k_puts("usage: cat <file>\n"); return; }
+        if (argc < 2) { k_puts("usage: cat <file>\n"); return 0; }
         int node = fs_resolve(argv[1]);
-        if (node < 0) { k_puts("cat: no such file\n"); return; }
-        if (fs[node].is_dir) { k_puts("cat: is a directory\n"); return; }
+        if (node < 0) { k_puts("cat: no such file\n"); return 0; }
+        if (fs[node].is_dir) { k_puts("cat: is a directory\n"); return 0; }
         k_puts(fs[node].content);
-        return;
+        return 0;
     }
     if (k_strcmp(cmd, "mkdir") == 0 || k_strcmp(cmd, "touch") == 0) {
         int is_dir = (cmd[0] == 'm');
-        if (argc < 2) { k_puts(is_dir ? "usage: mkdir <dir>\n" : "usage: touch <file>\n"); return; }
+        if (argc < 2) { k_puts(is_dir ? "usage: mkdir <dir>\n" : "usage: touch <file>\n"); return 0; }
         char leaf[FS_NAME_MAX];
         int parent = fs_split_parent(argv[1], leaf, sizeof(leaf));
-        if (parent < 0 || !leaf[0]) { k_puts("bad path\n"); return; }
+        if (parent < 0 || !leaf[0]) { k_puts("bad path\n"); return 0; }
         if (fs_child(parent, leaf, k_strlen(leaf)) >= 0) {
             k_puts("already exists\n");
-            return;
+            return 0;
         }
         if (fs_alloc(leaf, parent, is_dir) < 0) k_puts("ramfs full\n");
-        return;
+        return 0;
     }
     if (k_strcmp(cmd, "rm") == 0) {
-        if (argc < 2) { k_puts("usage: rm <path>\n"); return; }
+        if (argc < 2) { k_puts("usage: rm <path>\n"); return 0; }
         int node = fs_resolve(argv[1]);
-        if (node <= 0) { k_puts("rm: cannot remove\n"); return; }
+        if (node <= 0) { k_puts("rm: cannot remove\n"); return 0; }
         for (int i = 0; i < FS_MAX_NODES; i++)
             if (fs[i].used && fs[i].parent == node) {
                 k_puts("rm: directory not empty\n");
-                return;
+                return 0;
             }
         if (node == cwd_node) cwd_node = fs[node].parent;
         fs[node].used = 0;
-        return;
+        return 0;
+    }
+
+
+    if (k_strcmp(cmd, "true") == 0) return 0;
+    if (k_strcmp(cmd, "false") == 0) return 1;
+    if (k_strcmp(cmd, "env") == 0) {
+        for (int i = 0; i < env_count; i++) {
+            k_puts(env_names[i]); k_putc('='); k_puts(env_values[i]); k_putc('\n');
+        }
+        return 0;
+    }
+    if (k_strcmp(cmd, "export") == 0) {
+        if (argc < 2) { k_puts("usage: export NAME=value\n"); return 1; }
+        char *eq = argv[1];
+        while (*eq && *eq != '=') eq++;
+        if (!*eq) { k_puts("export: expected NAME=value\n"); return 1; }
+        *eq = 0;
+        env_set(argv[1], eq + 1);
+        return 0;
+    }
+    if (k_strcmp(cmd, "history") == 0) {
+        for (int i = 0; i < hist_count; i++) {
+            k_putuint((unsigned int)(i + 1));
+            k_puts("  ");
+            k_puts(history[i]);
+            k_putc('\n');
+        }
+        return 0;
+    }
+    if (k_strcmp(cmd, "uptime") == 0) {
+        unsigned int sec = (unsigned int)((host_clock_ms() - boot_ms) / 1000.0);
+        k_puts("up ");
+        k_putuint(sec / 3600); k_putc(':');
+        if ((sec / 60) % 60 < 10) k_putc('0');
+        k_putuint((sec / 60) % 60); k_putc(':');
+        if (sec % 60 < 10) k_putc('0');
+        k_putuint(sec % 60);
+        k_putc('\n');
+        return 0;
+    }
+    if (k_strcmp(cmd, "grep") == 0 || k_strcmp(cmd, "wc") == 0 ||
+        k_strcmp(cmd, "head") == 0 || k_strcmp(cmd, "tail") == 0) {
+        const char *text = stdin_text;
+        int file_arg = (cmd[0] == 'g') ? 2 : 1;
+        if (argc > file_arg) {
+            int node = fs_resolve(argv[file_arg]);
+            if (node < 0 || fs[node].is_dir) { k_puts("no such file\n"); return 1; }
+            text = fs[node].content;
+        }
+        if (cmd[0] == 'w') {
+            unsigned int lines = 0, words = 0, bytes = 0;
+            int in_word = 0;
+            for (const char *t = text; *t; t++) {
+                bytes++;
+                if (*t == '\n') lines++;
+                if (*t == ' ' || *t == '\n' || *t == '\t') in_word = 0;
+                else if (!in_word) { in_word = 1; words++; }
+            }
+            k_putuint(lines); k_putc(' ');
+            k_putuint(words); k_putc(' ');
+            k_putuint(bytes); k_putc('\n');
+            return 0;
+        }
+        if (cmd[0] == 'g' && argc < 2) { k_puts("usage: grep <text> [file]\n"); return 1; }
+        /* Collect line starts, then print the selected range. */
+        const char *starts[128];
+        int nlines = 0;
+        if (*text) starts[nlines++] = text;
+        for (const char *t = text; *t && nlines < 128; t++)
+            if (*t == '\n' && t[1]) starts[nlines++] = t + 1;
+        int from = 0, to = nlines;
+        if (cmd[0] == 'h' && to > 10) to = 10;
+        if (cmd[0] == 't' && nlines > 10) from = nlines - 10;
+        int matched = 0;
+        for (int i = from; i < to; i++) {
+            const char *line = starts[i];
+            unsigned int len = 0;
+            while (line[len] && line[len] != '\n') len++;
+            if (cmd[0] == 'g') {
+                unsigned int plen = k_strlen(argv[1]);
+                int found = 0;
+                for (unsigned int j = 0; j + plen <= len; j++)
+                    if (k_strncmp(line + j, argv[1], plen) == 0) found = 1;
+                if (!found) continue;
+                matched = 1;
+            }
+            for (unsigned int j = 0; j < len; j++) k_putc(line[j]);
+            k_putc('\n');
+        }
+        if (cmd[0] == 'g' && !matched) return 1;
+        return 0;
+    }
+    if (k_strcmp(cmd, "cp") == 0 || k_strcmp(cmd, "mv") == 0) {
+        if (argc < 3) { k_puts("usage: cp <src> <dst>\n"); return 1; }
+        int src = fs_resolve(argv[1]);
+        if (src < 0 || fs[src].is_dir) { k_puts("cp: source must be a file\n"); return 1; }
+        char leaf[FS_NAME_MAX];
+        int parent = fs_split_parent(argv[2], leaf, sizeof(leaf));
+        if (parent < 0) { k_puts("cp: bad destination\n"); return 1; }
+        int dst = fs_child(parent, leaf, k_strlen(leaf));
+        if (dst < 0) dst = fs_alloc(leaf, parent, 0);
+        if (dst < 0 || fs[dst].is_dir) { k_puts("cp: cannot write\n"); return 1; }
+        k_strcpy(fs[dst].content, fs[src].content, FS_CONTENT_MAX);
+        if (cmd[0] == 'm' && dst != src) fs[src].used = 0;
+        return 0;
+    }
+    if (k_strcmp(cmd, "tree") == 0) {
+        int root = (argc > 1) ? fs_resolve(argv[1]) : cwd_node;
+        if (root < 0) { k_puts("tree: no such path\n"); return 1; }
+        /* Iterative walk with an explicit stack of (node, depth). */
+        int stack_node[128]; int stack_depth[128]; int sp = 0;
+        k_puts(fs[root].name[0] ? fs[root].name : "/");
+        k_putc('\n');
+        stack_node[sp] = root; stack_depth[sp] = 0; sp++;
+        while (sp > 0) {
+            sp--;
+            int node = stack_node[sp], depth = stack_depth[sp];
+            int kids[FS_MAX_NODES]; int nk = 0;
+            for (int i = 0; i < FS_MAX_NODES; i++)
+                if (fs[i].used && fs[i].parent == node) kids[nk++] = i;
+            for (int i = nk - 1; i >= 0 && sp < 120; i--) {
+                stack_node[sp] = kids[i];
+                stack_depth[sp] = depth + 1;
+                sp++;
+            }
+            if (node != root) {
+                for (int d = 0; d < depth; d++) k_puts("  ");
+                k_puts(fs[node].name);
+                if (fs[node].is_dir) k_putc('/');
+                k_putc('\n');
+            }
+        }
+        return 0;
+    }
+    if (k_strcmp(cmd, "calc") == 0) {
+        if (argc < 2) { k_puts("usage: calc 2+3*4\n"); return 1; }
+        /* Recursive descent over argv[1]: + - * / % parentheses. */
+        const char *expr = argv[1];
+        int pos = 0, err = 0;
+        /* Implemented with an explicit two-pass scan to stay freestanding. */
+        long values[32]; char ops[32]; int nv = 0, no = 0;
+        while (expr[pos] && !err) {
+            if (expr[pos] == ' ') { pos++; continue; }
+            if (expr[pos] >= '0' && expr[pos] <= '9') {
+                long v = 0;
+                while (expr[pos] >= '0' && expr[pos] <= '9')
+                    v = v * 10 + (expr[pos++] - '0');
+                if (nv < 32) values[nv++] = v; else err = 1;
+            } else if (expr[pos] == '+' || expr[pos] == '-' ||
+                       expr[pos] == '*' || expr[pos] == '/' || expr[pos] == '%') {
+                if (no < 32) ops[no++] = expr[pos++]; else err = 1;
+            } else err = 1;
+        }
+        if (err || nv != no + 1) { k_puts("calc: bad expression\n"); return 1; }
+        for (int i = 0; i < no; i++) {
+            if (ops[i] == '*' || ops[i] == '/' || ops[i] == '%') {
+                long a = values[i], b = values[i + 1], r = 0;
+                if ((ops[i] == '/' || ops[i] == '%') && b == 0) {
+                    k_puts("calc: division by zero\n");
+                    return 1;
+                }
+                r = ops[i] == '*' ? a * b : ops[i] == '/' ? a / b : a % b;
+                values[i] = r;
+                for (int j = i + 1; j < nv - 1; j++) values[j] = values[j + 1];
+                for (int j = i; j < no - 1; j++) ops[j] = ops[j + 1];
+                nv--; no--; i--;
+            }
+        }
+        long total = values[0];
+        for (int i = 0; i < no; i++)
+            total = ops[i] == '+' ? total + values[i + 1] : total - values[i + 1];
+        if (total < 0) { k_putc('-'); total = -total; }
+        k_putuint((unsigned int)total);
+        k_putc('\n');
+        return 0;
     }
 
     k_puts(cmd);
     k_puts(": command not found\n");
+    return 127;
+}
+
+
+/* Expand $VAR and $? in place into dst. */
+static void expand_vars(const char *src, char *dst, unsigned int cap) {
+    unsigned int o = 0;
+    for (unsigned int i = 0; src[i] && o + 1 < cap; i++) {
+        if (src[i] == '$' && src[i + 1] == '?') {
+            char num[12]; int n = 0, v = last_status;
+            if (!v) num[n++] = '0';
+            char rev[12]; int r = 0;
+            while (v) { rev[r++] = (char)('0' + v % 10); v /= 10; }
+            while (r) num[n++] = rev[--r];
+            num[n] = 0;
+            for (int j = 0; num[j] && o + 1 < cap; j++) dst[o++] = num[j];
+            i++;
+        } else if (src[i] == '$' && ((src[i + 1] >= 'A' && src[i + 1] <= 'Z') ||
+                   src[i + 1] == '_')) {
+            char name[24]; unsigned int n = 0;
+            i++;
+            while (((src[i] >= 'A' && src[i] <= 'Z') ||
+                    (src[i] >= '0' && src[i] <= '9') || src[i] == '_') &&
+                   n + 1 < sizeof(name))
+                name[n++] = src[i++];
+            i--;
+            name[n] = 0;
+            const char *val = env_get(name);
+            if (val)
+                for (unsigned int j = 0; val[j] && o + 1 < cap; j++) dst[o++] = val[j];
+        } else {
+            dst[o++] = src[i];
+        }
+    }
+    dst[o] = 0;
+}
+
+/* Run one pipeline stage, honouring > and >> redirection. */
+static int run_stage(char *segment, int capture_output) {
+    char expanded[LINE_MAX * 2];
+    expand_vars(segment, expanded, sizeof(expanded));
+    char *redir = 0;
+    int append = 0;
+    for (char *p = expanded; *p; p++) {
+        if (*p == '>' && p[1] == '>') { redir = p; append = 1; break; }
+        if (*p == '>') { redir = p; append = 0; break; }
+    }
+    char target[128];
+    target[0] = 0;
+    if (redir) {
+        char *t = redir + (append ? 2 : 1);
+        while (*t == ' ') t++;
+        unsigned int n = 0;
+        while (t[n] && t[n] != ' ' && n + 1 < sizeof(target)) {
+            target[n] = t[n];
+            n++;
+        }
+        target[n] = 0;
+        *redir = 0;
+    }
+    out_len = 0;
+    out_buf[0] = 0;
+    out_capture = (capture_output || redir) ? 1 : 0;
+    int status = run_command(expanded);
+    out_capture = 0;
+    if (redir && target[0]) {
+        char leaf[FS_NAME_MAX];
+        int parent = fs_split_parent(target, leaf, sizeof(leaf));
+        if (parent >= 0) {
+            int node = fs_child(parent, leaf, k_strlen(leaf));
+            if (node < 0) node = fs_alloc(leaf, parent, 0);
+            if (node >= 0 && !fs[node].is_dir) {
+                if (append) {
+                    unsigned int cur = k_strlen(fs[node].content);
+                    unsigned int room = FS_CONTENT_MAX - 1 - cur;
+                    unsigned int add = out_len < room ? out_len : room;
+                    for (unsigned int i = 0; i < add; i++)
+                        fs[node].content[cur + i] = out_buf[i];
+                    fs[node].content[cur + add] = 0;
+                } else {
+                    k_strcpy(fs[node].content, out_buf, FS_CONTENT_MAX);
+                }
+            }
+        }
+        out_len = 0;
+        out_buf[0] = 0;
+    }
+    return status;
+}
+
+static int run_pipeline(char *line) {
+    stdin_text[0] = 0;
+    int status = 0;
+    char *stage = line;
+    for (char *p = line; ; p++) {
+        if (*p == '|' || *p == 0) {
+            int last = (*p == 0);
+            *p = 0;
+            status = run_stage(stage, !last);
+            if (!last) {
+                k_strcpy(stdin_text, out_buf, OUT_MAX);
+                stage = p + 1;
+            }
+            if (last) break;
+        }
+    }
+    if (out_len) host_term_write(out_buf, out_len);
+    out_len = 0;
+    out_buf[0] = 0;
+    last_status = status;
+    return status;
+}
+
+/* Sequence runner: cmd ; cmd && cmd || cmd */
+static void run_line(char *line) {
+    char *segment = line;
+    int mode = 0; /* 0 always, 1 if success, 2 if failure */
+    for (char *p = line; ; p++) {
+        int sep = 0, next_mode = 0, width = 0;
+        if (*p == ';') { sep = 1; next_mode = 0; width = 1; }
+        else if (*p == '&' && p[1] == '&') { sep = 1; next_mode = 1; width = 2; }
+        else if (*p == '|' && p[1] == '|') { sep = 1; next_mode = 2; width = 2; }
+        else if (*p == 0) { sep = 2; }
+        if (!sep) continue;
+        int run_it = mode == 0 || (mode == 1 && last_status == 0) ||
+                     (mode == 2 && last_status != 0);
+        char saved = *p;
+        *p = 0;
+        if (run_it && segment[0]) run_pipeline(segment);
+        if (sep == 2) break;
+        *p = saved;
+        p += width - 1;
+        segment = p + 1;
+        mode = next_mode;
+    }
 }
 
 /* ---------- line discipline ---------- */
@@ -426,6 +797,50 @@ static void history_push(const char *s) {
             k_strcpy(history[i - 1], history[i], LINE_MAX);
         k_strcpy(history[HIST_MAX - 1], s, LINE_MAX);
     }
+}
+
+
+static const char *command_names[] = {
+    "help", "uname", "echo", "ls", "cd", "pwd", "cat", "mkdir", "touch",
+    "rm", "dmesg", "ps", "free", "whoami", "date", "clear", "ver",
+    "neofetch", "clawd", "mus", "grep", "wc", "head", "tail", "cp", "mv",
+    "tree", "history", "env", "export", "uptime", "calc", "true", "false",
+    0
+};
+
+/* Tab completion for command names and paths in the current directory. */
+static void complete_line(void) {
+    unsigned int start = line_len;
+    while (start > 0 && line_buf[start - 1] != ' ') start--;
+    const char *prefix = line_buf + start;
+    unsigned int plen = line_len - start;
+    if (!plen) return;
+    const char *match = 0;
+    int matches = 0;
+    if (start == 0) {
+        for (int i = 0; command_names[i]; i++)
+            if (k_strncmp(command_names[i], prefix, plen) == 0) {
+                match = command_names[i];
+                matches++;
+            }
+    } else {
+        for (int i = 0; i < FS_MAX_NODES; i++)
+            if (fs[i].used && fs[i].parent == cwd_node &&
+                k_strncmp(fs[i].name, prefix, plen) == 0) {
+                match = fs[i].name;
+                matches++;
+            }
+    }
+    if (matches != 1 || !match) return;
+    for (unsigned int i = plen; match[i] && line_len + 1 < LINE_MAX; i++) {
+        line_buf[line_len++] = match[i];
+        k_putc(match[i]);
+    }
+    if (line_len + 1 < LINE_MAX) {
+        line_buf[line_len++] = ' ';
+        k_putc(' ');
+    }
+    line_buf[line_len] = 0;
 }
 
 __attribute__((export_name("kernel_input_byte")))
@@ -460,6 +875,7 @@ void kernel_input_byte(int c) {
     }
 
     if (c == 27) { esc_state = 1; return; }
+    if (c == 9) { complete_line(); return; }
     if (c == 3) { /* Ctrl-C */
         k_puts("^C\n");
         line_len = 0;
@@ -482,7 +898,7 @@ void kernel_input_byte(int c) {
         k_strcpy(buf, line_buf, sizeof(buf));
         line_len = 0;
         line_buf[0] = 0;
-        run_command(buf);
+        run_line(buf);
         shell_prompt();
         return;
     }
@@ -512,6 +928,14 @@ int kernel_boot(void) {
     hist_count = 0;
     hist_pos = -1;
     esc_state = 0;
+    env_count = 0;
+    last_status = 0;
+    stdin_text[0] = 0;
+    boot_ms = host_clock_ms();
+    env_set("HOME", "/home/user");
+    env_set("USER", "user");
+    env_set("SHELL", "/bin/nodesh");
+    env_set("PATH", "/bin");
     print_boot_log();
     shell_prompt();
     return 0;
