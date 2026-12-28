@@ -53,13 +53,19 @@ WebAssembly.instantiate(bytes, imports).then((result) => {
   type("cp log.txt copy.txt\n");
   type("tree\n");
   type("uptime\n");
+  type("journal\n");
+  type("journal --errors\n");
+  type("journal --rate\n");
+  type("fsck\n");
+  type("df\n");
+  type("ll\n");
   type("nosuchcmd\n");
 
   process.stdout.write(output);
   console.log(`boot_rc=${rc} kernel.wasm=${bytes.length} bytes`);
 
   const expect = [
-    "NodeDOS 0.2.0",
+    "NodeDOS 0.3.0",
     "Welcome to NodeDOS",
     "nodedos:/home/user% ",
     "commands:",
@@ -77,6 +83,11 @@ WebAssembly.instantiate(bytes, imports).then((result) => {
     "one",
     "two",
     "copy.txt",
+    "kernel: boot started",
+    "entries/sec",
+    "fsck:",
+    "0 errors",
+    "ramfs0",
     "nosuchcmd: command not found",
   ];
   let failed = false;

@@ -1,4 +1,4 @@
-/* NodeDOS kernel v0.2 — boot log, terminal line discipline, shell, RAMFS.
+/* NodeDOS kernel v0.3 — boot log, terminal line discipline, shell, RAMFS.
  *
  * Freestanding C11, no libc, no Emscripten. The browser host provides only
  * term_write and clock_ms; everything else (parsing, filesystem, commands)
@@ -178,7 +178,7 @@ static void fs_init(void) {
     (void)bin;
     int motd = fs_alloc("motd", etc, 0);
     k_strcpy(fs[motd].content,
-             "Welcome to NodeDOS 0.2.0\n"
+             "Welcome to NodeDOS 0.3.0\n"
              "Type 'help' to list commands.\n", FS_CONTENT_MAX);
     int rc = fs_alloc("rc", etc, 0);
     k_strcpy(fs[rc].content, "# /etc/rc - NodeDOS startup\n", FS_CONTENT_MAX);
@@ -227,6 +227,32 @@ static void env_set(const char *name, const char *value) {
     }
 }
 
+
+#define JOURNAL_MAX 256
+typedef struct {
+    unsigned int seq;
+    unsigned int ms;
+    int level; /* 0 debug, 1 info, 2 warn, 3 error */
+    char msg[96];
+} journal_entry_t;
+static journal_entry_t journal[JOURNAL_MAX];
+static unsigned int journal_seq;
+static int journal_count;
+
+static void journal_log(int level, const char *msg) {
+    journal_entry_t *e = &journal[journal_seq % JOURNAL_MAX];
+    e->seq = journal_seq + 1;
+    e->ms = (unsigned int)(host_clock_ms() - boot_ms);
+    e->level = level;
+    k_strcpy(e->msg, msg, sizeof(e->msg));
+    journal_seq++;
+    if (journal_count < JOURNAL_MAX) journal_count++;
+}
+
+static const char *level_name(int level) {
+    return level == 3 ? "ERR " : level == 2 ? "WARN" : level == 1 ? "INFO" : "DBG ";
+}
+
 static void shell_prompt(void) {
     char path[256];
     fs_path_of(cwd_node, path, sizeof(path));
@@ -236,7 +262,7 @@ static void shell_prompt(void) {
 }
 
 static void print_boot_log(void) {
-    k_puts("\nNodeDOS 0.2.0 (wasm32) #1: Mon Dec 28 23:03:00 JST 2026\n");
+    k_puts("\nNodeDOS 0.3.0 (wasm32) #1: Mon Dec 28 23:03:00 JST 2026\n");
     k_puts("    root@nodedos:/usr/src/nodedos\n");
     k_puts("cpu0: WebAssembly virtual CPU, 1 core\n");
     k_puts("real mem  = 67108864 (64 MB)\n");
@@ -301,6 +327,9 @@ static void cmd_help(void) {
            "  env/export      environment variables\n"
            "  uptime          time since boot\n"
            "  calc <expr>     integer calculator\n"
+           "  journal [--errors] [--sort=level] [--reverse] [--rate]\n"
+           "  fsck/df/du      filesystem check and usage\n"
+           "  alias/ll/la/..  shell aliases\n"
            "pipes |, redirects > >>, ; && ||, $VAR, Tab completion\n");
 }
 
@@ -311,7 +340,7 @@ static int run_command(char *buf) {
     const char *cmd = argv[0];
 
     if (k_strcmp(cmd, "help") == 0) { cmd_help(); return 0; }
-    if (k_strcmp(cmd, "ver") == 0) { k_puts("NodeDOS 0.2.0\n"); return 0; }
+    if (k_strcmp(cmd, "ver") == 0) { k_puts("NodeDOS 0.3.0\n"); return 0; }
     if (k_strcmp(cmd, "clawd") == 0) {
         k_puts("   \u2584\u2588\u2588\u2588\u2588\u2584\n"
                "  \u2588\u2588 o  o \u2588\u2588   Clawd, kernel crab\n"
@@ -328,7 +357,7 @@ static int run_command(char *buf) {
         return 0;
     }
     if (k_strcmp(cmd, "neofetch") == 0) {
-        k_puts("NodeDOS 0.2.0 (wasm32)\n"
+        k_puts("NodeDOS 0.3.0 (wasm32)\n"
                "Kernel: C11 freestanding -> WebAssembly\n"
                "Shell: built-in, RAMFS: in-kernel\n"
                "Host: browser terminal, phone-first\n"
@@ -639,6 +668,153 @@ static int run_command(char *buf) {
         return 0;
     }
 
+
+    if (k_strcmp(cmd, "journal") == 0) {
+        int only_errors = 0, sort_level = 0, reverse = 0;
+        for (int i = 1; i < argc; i++) {
+            if (k_strcmp(argv[i], "--errors") == 0) only_errors = 1;
+            else if (k_strcmp(argv[i], "--sort=level") == 0) sort_level = 1;
+            else if (k_strcmp(argv[i], "--reverse") == 0) reverse = 1;
+            else if (k_strcmp(argv[i], "--rate") == 0) {
+                /* Benchmark: entries the journal can absorb per second. */
+                double t0 = host_clock_ms();
+                int n = 20000;
+                for (int j = 0; j < n; j++) journal_log(0, "bench: rate probe");
+                double dt = host_clock_ms() - t0;
+                if (dt < 1) dt = 1;
+                k_puts("journal rate: ");
+                k_putuint((unsigned int)(n * 1000.0 / dt));
+                k_puts(" entries/sec\n");
+                return 0;
+            }
+        }
+        int idx[JOURNAL_MAX];
+        int n = 0;
+        unsigned int first = journal_seq - (unsigned int)journal_count;
+        for (int i = 0; i < journal_count; i++) {
+            int slot = (int)((first + (unsigned int)i) % JOURNAL_MAX);
+            if (only_errors && journal[slot].level < 3) continue;
+            idx[n++] = slot;
+        }
+        if (sort_level) {
+            for (int i = 0; i < n; i++)
+                for (int j = i + 1; j < n; j++)
+                    if (journal[idx[j]].level > journal[idx[i]].level) {
+                        int tmp = idx[i]; idx[i] = idx[j]; idx[j] = tmp;
+                    }
+        }
+        for (int k = 0; k < n; k++) {
+            int slot = idx[reverse ? n - 1 - k : k];
+            journal_entry_t *e = &journal[slot];
+            k_putc('[');
+            k_putuint(e->ms / 1000); k_putc('.');
+            unsigned int frac = e->ms % 1000;
+            if (frac < 100) k_putc('0');
+            if (frac < 10) k_putc('0');
+            k_putuint(frac);
+            k_puts("] #");
+            k_putuint(e->seq);
+            k_putc(' ');
+            k_puts(level_name(e->level));
+            k_putc(' ');
+            k_puts(e->msg);
+            k_putc('\n');
+        }
+        if (!n) k_puts("journal: no entries\n");
+        return 0;
+    }
+    if (k_strcmp(cmd, "logtest") == 0) {
+        int n = 100;
+        if (argc > 1) {
+            n = 0;
+            for (const char *t = argv[1]; *t >= '0' && *t <= '9'; t++)
+                n = n * 10 + (*t - '0');
+            if (n <= 0 || n > 100000) n = 100;
+        }
+        for (int i = 0; i < n; i++) journal_log(1, "logtest: synthetic event");
+        k_puts("logged ");
+        k_putuint((unsigned int)n);
+        k_puts(" entries\n");
+        return 0;
+    }
+    if (k_strcmp(cmd, "alias") == 0) {
+        if (argc < 2) {
+            k_puts("alias ll='ls'\nalias la='ls /'\nalias ..='cd ..'\n"
+                   "alias gs='journal --errors'\n");
+            return 0;
+        }
+        k_puts("alias: built-in aliases only in v0.3\n");
+        return 0;
+    }
+    if (k_strcmp(cmd, "ll") == 0 || k_strcmp(cmd, "la") == 0) {
+        int node = (cmd[1] == 'a') ? 0 : cwd_node;
+        for (int i = 0; i < FS_MAX_NODES; i++)
+            if (fs[i].used && fs[i].parent == node) {
+                k_puts(fs[i].is_dir ? "drwxr-xr-x  " : "-rw-r--r--  ");
+                k_putuint(fs[i].is_dir ? 0 : k_strlen(fs[i].content));
+                k_puts("  ");
+                k_puts(fs[i].name);
+                if (fs[i].is_dir) k_putc('/');
+                k_putc('\n');
+            }
+        return 0;
+    }
+    if (k_strcmp(cmd, "..") == 0) {
+        if (fs[cwd_node].parent >= 0) cwd_node = fs[cwd_node].parent;
+        return 0;
+    }
+    if (k_strcmp(cmd, "which") == 0 || k_strcmp(cmd, "type") == 0) {
+        if (argc < 2) { k_puts("usage: which <command>\n"); return 1; }
+        k_puts(argv[1]);
+        k_puts(": shell built-in\n");
+        return 0;
+    }
+    if (k_strcmp(cmd, "fsck") == 0) {
+        int errors = 0, files = 0, dirs = 0;
+        for (int i = 0; i < FS_MAX_NODES; i++) {
+            if (!fs[i].used) continue;
+            if (fs[i].is_dir) dirs++; else files++;
+            if (i != 0 && (fs[i].parent < 0 || !fs[fs[i].parent].used ||
+                           !fs[fs[i].parent].is_dir)) {
+                k_puts("fsck: orphan node ");
+                k_puts(fs[i].name);
+                k_putc('\n');
+                errors++;
+            }
+        }
+        k_puts("fsck: ");
+        k_putuint((unsigned int)dirs); k_puts(" dirs, ");
+        k_putuint((unsigned int)files); k_puts(" files, ");
+        k_putuint((unsigned int)errors); k_puts(" errors\n");
+        journal_log(errors ? 3 : 1, errors ? "fsck: errors found" : "fsck: clean");
+        return errors ? 1 : 0;
+    }
+    if (k_strcmp(cmd, "df") == 0) {
+        int used = 0;
+        unsigned int bytes = 0;
+        for (int i = 0; i < FS_MAX_NODES; i++)
+            if (fs[i].used) { used++; bytes += k_strlen(fs[i].content); }
+        k_puts("Filesystem      Nodes  Used  Content\n");
+        k_puts("ramfs0             64    ");
+        k_putuint((unsigned int)used);
+        k_puts("    ");
+        k_putuint(bytes);
+        k_puts(" B\n");
+        return 0;
+    }
+    if (k_strcmp(cmd, "du") == 0) {
+        for (int i = 0; i < FS_MAX_NODES; i++)
+            if (fs[i].used && !fs[i].is_dir) {
+                k_putuint(k_strlen(fs[i].content));
+                k_putc('\t');
+                char path[256];
+                fs_path_of(i, path, sizeof(path));
+                k_puts(path);
+                k_putc('\n');
+            }
+        return 0;
+    }
+
     k_puts(cmd);
     k_puts(": command not found\n");
     return 127;
@@ -751,6 +927,8 @@ static int run_pipeline(char *line) {
     out_len = 0;
     out_buf[0] = 0;
     last_status = status;
+    if (status == 0) journal_log(0, "shell: command ok");
+    else journal_log(3, "shell: command failed");
     return status;
 }
 
@@ -805,6 +983,7 @@ static const char *command_names[] = {
     "rm", "dmesg", "ps", "free", "whoami", "date", "clear", "ver",
     "neofetch", "clawd", "mus", "grep", "wc", "head", "tail", "cp", "mv",
     "tree", "history", "env", "export", "uptime", "calc", "true", "false",
+    "journal", "logtest", "alias", "ll", "la", "which", "fsck", "df", "du",
     0
 };
 
@@ -936,7 +1115,13 @@ int kernel_boot(void) {
     env_set("USER", "user");
     env_set("SHELL", "/bin/nodesh");
     env_set("PATH", "/bin");
+    journal_seq = 0;
+    journal_count = 0;
+    journal_log(1, "kernel: boot started");
+    journal_log(1, "ramfs0: mounted, 64 nodes");
+    journal_log(1, "shell0: line discipline ready");
     print_boot_log();
+    journal_log(1, "init: /etc/rc done, shell started");
     shell_prompt();
     return 0;
 }

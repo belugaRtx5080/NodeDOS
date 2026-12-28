@@ -9,7 +9,7 @@
 
 #define NODEDOS_ABI_VERSION 0
 #define NODEDOS_VERSION_MAJOR 0
-#define NODEDOS_VERSION_MINOR 2
+#define NODEDOS_VERSION_MINOR 3
 #define NODEDOS_VERSION_PATCH 0
 
 /* Host imports: implemented by the browser shell (host.js).

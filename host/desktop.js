@@ -1,0 +1,680 @@
+// NodeDOS desktop layer: window manager, taskbar, workspaces and apps.
+// Host-side UI only; the kernel still owns shell, filesystem and commands.
+// Apps talk to the kernel by sending shell commands through the terminal.
+"use strict";
+
+(function () {
+  const desktopEl = document.getElementById("desktop");
+  if (!desktopEl) return;
+
+  /* --- settings (persisted) --- */
+  const SETTINGS_KEY = "nodedos-settings";
+  const settings = Object.assign(
+    { accent: "#57c785", glass: false, shade: "#10151c" },
+    JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")
+  );
+  function applySettings() {
+    document.documentElement.style.setProperty("--accent", settings.accent);
+    document.documentElement.style.setProperty("--desk-shade", settings.shade);
+    document.body.classList.toggle("liquid-glass", !!settings.glass);
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  }
+
+  /* --- terminal bridge --- */
+  function sendToTerminal(text) {
+    openApp("terminal");
+    if (window.NodeDOSHost && window.NodeDOSHost.sendText) {
+      window.NodeDOSHost.sendText(text);
+    }
+  }
+
+  /* --- app registry --- */
+  const APPS = [
+    { id: "terminal", title: "Terminal", glyph: ">_", build: buildTerminal },
+    { id: "files", title: "Files", glyph: "▦", build: buildFiles },
+    { id: "ide", title: "IDE", glyph: "{ }", build: buildIde },
+    { id: "calculator", title: "Calculator", glyph: "=", build: buildCalculator },
+    { id: "notes", title: "Notes", glyph: "≡", build: buildNotes },
+    { id: "monitor", title: "System Monitor", glyph: "∿", build: buildMonitor },
+    { id: "journal", title: "Journal", glyph: "☰", build: buildJournal },
+    { id: "tasks", title: "Task Manager", glyph: "▤", build: buildTasks },
+    { id: "settings", title: "Settings", glyph: "⚙", build: buildSettings },
+    { id: "about", title: "About", glyph: "ⓘ", build: buildAbout },
+  ];
+  const appById = {};
+  for (const app of APPS) appById[app.id] = app;
+
+  /* --- window manager state --- */
+  const windows = new Map(); // appId -> {el, workspace, minimized, maximized, prevRect}
+  let currentWorkspace = 0;
+  let zCounter = 10;
+  let cascade = 0;
+
+  const iconsEl = document.createElement("div");
+  iconsEl.id = "desk-icons";
+  const launcherEl = document.createElement("section");
+  launcherEl.id = "launcher";
+  launcherEl.hidden = true;
+  launcherEl.setAttribute("aria-label", "Launcher");
+  const taskbarEl = document.createElement("nav");
+  taskbarEl.id = "taskbar";
+  taskbarEl.setAttribute("aria-label", "Taskbar");
+  desktopEl.append(iconsEl, launcherEl, taskbarEl);
+
+  for (const app of APPS.slice(0, 5)) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "desk-icon";
+    btn.innerHTML = '<span class="glyph"></span><span></span>';
+    btn.children[0].textContent = app.glyph;
+    btn.children[1].textContent = app.title;
+    btn.addEventListener("click", () => openApp(app.id));
+    iconsEl.appendChild(btn);
+  }
+
+  /* --- taskbar --- */
+  const startBtn = document.createElement("button");
+  startBtn.id = "start-btn";
+  startBtn.type = "button";
+  startBtn.innerHTML = '<span class="glyph">◆</span><span>Start</span>';
+  startBtn.addEventListener("click", () => {
+    launcherEl.hidden = !launcherEl.hidden;
+  });
+
+  const taskAppsEl = document.createElement("div");
+  taskAppsEl.id = "task-apps";
+
+  const wsSwitchEl = document.createElement("div");
+  wsSwitchEl.id = "ws-switch";
+  wsSwitchEl.setAttribute("aria-label", "Workspaces");
+  const wsButtons = [];
+  for (let i = 0; i < 4; i++) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = String(i + 1);
+    b.title = "Workspace " + (i + 1);
+    b.addEventListener("click", () => switchWorkspace(i));
+    wsButtons.push(b);
+    wsSwitchEl.appendChild(b);
+  }
+
+  const clockEl = document.createElement("div");
+  clockEl.id = "clock";
+  function tickClock() {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, "0");
+    const mm = String(now.getMinutes()).padStart(2, "0");
+    clockEl.innerHTML = hh + ":" + mm + "<br>" +
+      now.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  }
+  tickClock();
+  setInterval(tickClock, 10000);
+
+  taskbarEl.append(startBtn, taskAppsEl, wsSwitchEl, clockEl);
+
+  /* --- launcher --- */
+  const launcherTitle = document.createElement("h2");
+  launcherTitle.textContent = "NodeDOS 0.3.0 — applications";
+  const launcherGrid = document.createElement("div");
+  launcherGrid.className = "launcher-grid";
+  for (const app of APPS) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "launcher-app";
+    b.innerHTML = '<span class="glyph"></span><span></span>';
+    b.children[0].textContent = app.glyph;
+    b.children[1].textContent = app.title;
+    b.addEventListener("click", () => {
+      launcherEl.hidden = true;
+      openApp(app.id);
+    });
+    launcherGrid.appendChild(b);
+  }
+  launcherEl.append(launcherTitle, launcherGrid);
+  desktopEl.addEventListener("pointerdown", (e) => {
+    if (!launcherEl.hidden && !launcherEl.contains(e.target) &&
+        !taskbarEl.contains(e.target)) {
+      launcherEl.hidden = true;
+    }
+  });
+
+  /* --- window operations --- */
+  function focusWindow(win) {
+    for (const w of windows.values()) w.el.classList.remove("focused");
+    win.el.classList.add("focused");
+    win.el.style.zIndex = String(++zCounter);
+    refreshTaskbar();
+  }
+
+  function refreshTaskbar() {
+    wsButtons.forEach((b, i) => b.classList.toggle("active", i === currentWorkspace));
+    taskAppsEl.textContent = "";
+    for (const [id, win] of windows) {
+      if (win.closed) continue;
+      const app = appById[id];
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "task-btn" +
+        (win.el.classList.contains("focused") && !win.minimized ? " active" : "") +
+        (win.minimized ? " minimized" : "");
+      b.innerHTML = '<span class="glyph"></span><span></span>';
+      b.children[0].textContent = app.glyph;
+      b.children[1].textContent = app.title;
+      b.title = app.title + " (workspace " + (win.workspace + 1) + ")";
+      b.addEventListener("click", () => {
+        if (win.workspace !== currentWorkspace) switchWorkspace(win.workspace);
+        if (win.minimized) {
+          win.minimized = false;
+          win.el.hidden = false;
+          focusWindow(win);
+        } else if (win.el.classList.contains("focused")) {
+          win.minimized = true;
+          win.el.hidden = true;
+          refreshTaskbar();
+        } else {
+          focusWindow(win);
+        }
+      });
+      taskAppsEl.appendChild(b);
+    }
+  }
+
+  function switchWorkspace(index) {
+    currentWorkspace = index;
+    for (const win of windows.values()) {
+      win.el.hidden = win.closed || win.minimized || win.workspace !== index;
+    }
+    refreshTaskbar();
+  }
+
+  function closeWindow(id) {
+    const win = windows.get(id);
+    if (!win) return;
+    win.closed = true;
+    win.minimized = false;
+    win.el.hidden = true;
+    refreshTaskbar();
+    refreshTaskManager();
+  }
+
+  function openApp(id) {
+    let win = windows.get(id);
+    if (!win) {
+      win = createWindow(appById[id]);
+      windows.set(id, win);
+    }
+    if (win.closed) {
+      win.closed = false;
+      win.workspace = currentWorkspace;
+    }
+    if (win.workspace !== currentWorkspace) switchWorkspace(win.workspace);
+    win.minimized = false;
+    win.el.hidden = false;
+    focusWindow(win);
+    refreshTaskManager();
+    if (id === "terminal" && window.NodeDOSHost) window.NodeDOSHost.focusKbd();
+    return win;
+  }
+
+  function createWindow(app) {
+    const el = document.createElement("section");
+    el.className = "win";
+    el.setAttribute("aria-label", app.title);
+    const small = window.innerWidth <= 640;
+    cascade = (cascade + 1) % 6;
+    el.style.left = (small ? 6 : 90 + cascade * 34) + "px";
+    el.style.top = (small ? 10 : 50 + cascade * 30) + "px";
+    el.style.width = (small ? window.innerWidth - 12 : Math.min(640, window.innerWidth - 160)) + "px";
+    el.style.height = (small ? Math.round(window.innerHeight * 0.72) : Math.min(480, window.innerHeight - 160)) + "px";
+
+    const head = document.createElement("div");
+    head.className = "win-head";
+    const traffic = document.createElement("div");
+    traffic.className = "traffic";
+    const mkBtn = (cls, label, glyph) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = cls;
+      b.title = label;
+      b.setAttribute("aria-label", label);
+      b.textContent = glyph;
+      return b;
+    };
+    const closeBtn = mkBtn("tl-close", "Close", "×");
+    const minBtn = mkBtn("tl-min", "Minimize", "−");
+    const maxBtn = mkBtn("tl-max", "Maximize", "+");
+    traffic.append(closeBtn, minBtn, maxBtn);
+    const title = document.createElement("span");
+    title.className = "win-title";
+    title.textContent = app.title;
+    head.append(traffic, title);
+
+    const body = document.createElement("div");
+    body.className = "win-body";
+    app.build(body);
+
+    el.append(head, body);
+    desktopEl.insertBefore(el, launcherEl);
+
+    const win = {
+      el, body, workspace: currentWorkspace,
+      minimized: false, maximized: false, closed: false, prevRect: null,
+    };
+
+    closeBtn.addEventListener("click", () => closeWindow(app.id));
+    minBtn.addEventListener("click", () => {
+      win.minimized = true;
+      el.hidden = true;
+      refreshTaskbar();
+      refreshTaskManager();
+    });
+    maxBtn.addEventListener("click", () => {
+      if (win.maximized) {
+        win.maximized = false;
+        el.classList.remove("maximized");
+        if (win.prevRect) {
+          el.style.left = win.prevRect.left;
+          el.style.top = win.prevRect.top;
+          el.style.width = win.prevRect.width;
+          el.style.height = win.prevRect.height;
+        }
+      } else {
+        win.prevRect = {
+          left: el.style.left, top: el.style.top,
+          width: el.style.width, height: el.style.height,
+        };
+        win.maximized = true;
+        el.classList.add("maximized");
+      }
+      focusWindow(win);
+    });
+    el.addEventListener("pointerdown", () => focusWindow(win));
+
+    // Dragging via pointer events; works with mouse and touch.
+    head.addEventListener("pointerdown", (e) => {
+      if (e.target.closest(".traffic") || win.maximized) return;
+      focusWindow(win);
+      const rect = el.getBoundingClientRect();
+      const dx = e.clientX - rect.left;
+      const dy = e.clientY - rect.top;
+      head.setPointerCapture(e.pointerId);
+      const move = (ev) => {
+        const maxLeft = window.innerWidth - 80;
+        const maxTop = window.innerHeight - 90;
+        el.style.left = Math.min(Math.max(ev.clientX - dx, -rect.width + 90), maxLeft) + "px";
+        el.style.top = Math.min(Math.max(ev.clientY - dy, 0), maxTop) + "px";
+      };
+      const up = () => {
+        head.removeEventListener("pointermove", move);
+        head.removeEventListener("pointerup", up);
+        head.removeEventListener("pointercancel", up);
+      };
+      head.addEventListener("pointermove", move);
+      head.addEventListener("pointerup", up);
+      head.addEventListener("pointercancel", up);
+    });
+
+    return win;
+  }
+
+  /* --- small DOM helpers for apps --- */
+  function note(body, text) {
+    const p = document.createElement("p");
+    p.className = "app-note";
+    p.textContent = text;
+    body.appendChild(p);
+    return p;
+  }
+  function cmdButton(body, label, command) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "app-btn";
+    b.textContent = label;
+    b.addEventListener("click", () => sendToTerminal(command + "\n"));
+    body.appendChild(b);
+    return b;
+  }
+  function meter(body, label) {
+    const wrap = document.createElement("div");
+    wrap.className = "meter";
+    const lab = document.createElement("label");
+    const name = document.createElement("span");
+    name.textContent = label;
+    const value = document.createElement("span");
+    lab.append(name, value);
+    const track = document.createElement("div");
+    track.className = "track";
+    const fill = document.createElement("div");
+    fill.className = "fill";
+    track.appendChild(fill);
+    wrap.append(lab, track);
+    body.appendChild(wrap);
+    return {
+      set(pct, text) {
+        fill.style.width = Math.min(100, Math.max(0, pct)) + "%";
+        value.textContent = text;
+      },
+    };
+  }
+
+  /* --- apps --- */
+  function buildTerminal(body) {
+    body.classList.add("term-body");
+    // Reuse the existing terminal elements owned by host.js.
+    const screen = document.getElementById("screen");
+    const keys = document.getElementById("keys");
+    if (screen) body.appendChild(screen);
+    if (keys) body.appendChild(keys);
+  }
+
+  function buildFiles(body) {
+    note(body, "Files live in the kernel RAMFS. These buttons run shell commands in the terminal.");
+    cmdButton(body, "List files (ls)", "ls");
+    cmdButton(body, "Tree", "tree");
+    cmdButton(body, "Home", "cd /home/user && ls");
+    cmdButton(body, "Root", "cd / && ls");
+    cmdButton(body, "Up one level", "cd .. && pwd");
+    cmdButton(body, "Read readme", "cat /home/user/readme.txt");
+    cmdButton(body, "Disk usage (free)", "free");
+  }
+
+  function buildIde(body) {
+    note(body, "Edit a file, then Save writes it into RAMFS through the terminal.");
+    const nameInput = document.createElement("input");
+    nameInput.className = "app-input";
+    nameInput.value = "hello.txt";
+    nameInput.setAttribute("aria-label", "File name");
+    nameInput.style.marginBottom = "8px";
+    const wrap = document.createElement("div");
+    wrap.className = "ide-wrap";
+    const lines = document.createElement("div");
+    lines.className = "ide-lines";
+    const code = document.createElement("textarea");
+    code.className = "app-area ide-code";
+    code.value = "Hello from the NodeDOS IDE.\nEdit me and press Save.";
+    code.spellcheck = false;
+    const syncLines = () => {
+      const count = code.value.split("\n").length;
+      let text = "";
+      for (let i = 1; i <= count; i++) text += i + "\n";
+      lines.textContent = text;
+      lines.scrollTop = code.scrollTop;
+    };
+    code.addEventListener("input", syncLines);
+    code.addEventListener("scroll", syncLines);
+    wrap.append(lines, code);
+    const save = document.createElement("button");
+    save.type = "button";
+    save.className = "app-btn";
+    save.textContent = "Save to RAMFS";
+    save.style.marginTop = "10px";
+    save.addEventListener("click", () => {
+      const file = (nameInput.value || "hello.txt").replace(/[^\w.\/-]/g, "_");
+      const rows = code.value.split("\n");
+      rows.forEach((row, i) => {
+        const clean = row.replace(/["\\$`]/g, "'");
+        const op = i === 0 ? ">" : ">>";
+        sendToTerminal('echo "' + clean + '" ' + op + " " + file + "\n");
+      });
+      sendToTerminal("cat " + file + "\n");
+    });
+    body.append(nameInput, wrap, save);
+    syncLines();
+  }
+
+  function buildCalculator(body) {
+    const display = document.createElement("div");
+    display.className = "calc-display";
+    display.textContent = "0";
+    const grid = document.createElement("div");
+    grid.className = "calc-grid";
+    let expr = "";
+    const keys = ["C", "(", ")", "/",
+                  "7", "8", "9", "*",
+                  "4", "5", "6", "-",
+                  "1", "2", "3", "+",
+                  "0", ".", "%", "="];
+    for (const key of keys) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = key;
+      if (key === "=") b.className = "eq";
+      b.addEventListener("click", () => {
+        if (key === "C") expr = "";
+        else if (key === "=") {
+          const result = evaluate(expr);
+          expr = result === null ? "" : String(result);
+          display.textContent = result === null ? "Error" : expr;
+          return;
+        } else expr += key;
+        display.textContent = expr || "0";
+      });
+      grid.appendChild(b);
+    }
+    body.append(display, grid);
+
+    // Small recursive-descent evaluator: + - * / % and parentheses.
+    function evaluate(src) {
+      let pos = 0;
+      function parseExpr() {
+        let value = parseTerm();
+        while (src[pos] === "+" || src[pos] === "-") {
+          const op = src[pos++];
+          const rhs = parseTerm();
+          value = op === "+" ? value + rhs : value - rhs;
+        }
+        return value;
+      }
+      function parseTerm() {
+        let value = parseFactor();
+        while (src[pos] === "*" || src[pos] === "/" || src[pos] === "%") {
+          const op = src[pos++];
+          const rhs = parseFactor();
+          value = op === "*" ? value * rhs : op === "/" ? value / rhs : value % rhs;
+        }
+        return value;
+      }
+      function parseFactor() {
+        if (src[pos] === "(") {
+          pos++;
+          const value = parseExpr();
+          if (src[pos] === ")") pos++;
+          return value;
+        }
+        if (src[pos] === "-") { pos++; return -parseFactor(); }
+        let num = "";
+        while (pos < src.length && /[0-9.]/.test(src[pos])) num += src[pos++];
+        return parseFloat(num);
+      }
+      if (!src) return null;
+      const value = parseExpr();
+      if (pos !== src.length || !isFinite(value)) return null;
+      return Math.round(value * 1e10) / 1e10;
+    }
+  }
+
+  function buildNotes(body) {
+    note(body, "Notes are stored in this browser (localStorage).");
+    const area = document.createElement("textarea");
+    area.className = "app-area";
+    area.placeholder = "Write something...";
+    area.value = localStorage.getItem("nodedos-notes") || "";
+    area.addEventListener("input", () => {
+      localStorage.setItem("nodedos-notes", area.value);
+    });
+    body.appendChild(area);
+  }
+
+  function buildMonitor(body) {
+    note(body, "Live host metrics. Kernel RAMFS figures come from the `free` command.");
+    const cpu = meter(body, "CPU (frame-time estimate)");
+    const heap = meter(body, "JS heap");
+    const ram = meter(body, "RAMFS nodes (placeholder)");
+    const disk = meter(body, "Disk image (placeholder)");
+    cmdButton(body, "Kernel free", "free");
+    cmdButton(body, "Kernel ps", "ps");
+    cmdButton(body, "Uptime", "uptime");
+
+    // Estimate load from requestAnimationFrame frame times.
+    let last = performance.now();
+    let frameMs = 16.7;
+    function sample(now) {
+      frameMs = frameMs * 0.9 + (now - last) * 0.1;
+      last = now;
+      const win = windows.get("monitor");
+      if (win && !win.closed && !win.minimized &&
+          win.workspace === currentWorkspace && !desktopEl.hidden) {
+        requestAnimationFrame(sample);
+      }
+    }
+    requestAnimationFrame(sample);
+    setInterval(() => {
+      const win = windows.get("monitor");
+      if (!win || win.closed || win.minimized || desktopEl.hidden) return;
+      const fps = Math.min(240, Math.round(1000 / Math.max(frameMs, 0.1)));
+      cpu.set(Math.min(100, frameMs / 33.4 * 100),
+              frameMs.toFixed(1) + " ms/frame, ~" + fps + " fps");
+      if (performance.memory) {
+        const used = performance.memory.usedJSHeapSize;
+        const limit = performance.memory.jsHeapSizeLimit;
+        heap.set(used / limit * 100,
+                 (used / 1048576).toFixed(1) + " / " + (limit / 1048576).toFixed(0) + " MB");
+      } else {
+        heap.set(0, "not exposed by this browser");
+      }
+      ram.set(18, "see `free` in terminal");
+      disk.set(4, "OPFS NodeFS arrives in a later version");
+    }, 600);
+  }
+
+  function buildJournal(body) {
+    note(body, "The kernel journal records boot events, commands and errors " +
+               "with timestamps and severity. More entries per second as the " +
+               "kernel grows means more of it is instrumented.");
+    cmdButton(body, "Show journal", "journal");
+    cmdButton(body, "Errors only", "journal --errors");
+    cmdButton(body, "Warnings", "journal --sort=level");
+    cmdButton(body, "Entry count", "journal | wc");
+    cmdButton(body, "Boot log (dmesg)", "dmesg");
+  }
+
+  let taskListEl = null;
+  function buildTasks(body) {
+    note(body, "Open windows across all workspaces.");
+    taskListEl = document.createElement("div");
+    body.appendChild(taskListEl);
+    refreshTaskManager();
+  }
+  function refreshTaskManager() {
+    if (!taskListEl) return;
+    taskListEl.textContent = "";
+    let any = false;
+    for (const [id, win] of windows) {
+      if (win.closed) continue;
+      any = true;
+      const row = document.createElement("div");
+      row.className = "task-row";
+      const label = document.createElement("span");
+      label.textContent = appById[id].title + " — workspace " + (win.workspace + 1) +
+        (win.minimized ? " (minimized)" : "");
+      const close = document.createElement("button");
+      close.type = "button";
+      close.className = "app-btn";
+      close.textContent = "Close";
+      close.style.margin = "0";
+      close.addEventListener("click", () => closeWindow(id));
+      row.append(label, close);
+      taskListEl.appendChild(row);
+    }
+    if (!any) note(taskListEl, "No open windows.");
+  }
+
+  function buildSettings(body) {
+    const row = (labelText, control) => {
+      const r = document.createElement("div");
+      r.className = "setting-row";
+      const lab = document.createElement("span");
+      lab.textContent = labelText;
+      r.append(lab, control);
+      body.appendChild(r);
+    };
+
+    const accent = document.createElement("input");
+    accent.type = "color";
+    accent.value = settings.accent;
+    accent.addEventListener("input", () => {
+      settings.accent = accent.value;
+      applySettings();
+    });
+    row("Accent color", accent);
+
+    const shade = document.createElement("select");
+    for (const [name, value] of [["Graphite", "#10151c"], ["Slate", "#141a22"],
+                                 ["Charcoal", "#0c0d10"], ["Deep blue-grey", "#101722"]]) {
+      const opt = document.createElement("option");
+      opt.value = value;
+      opt.textContent = name;
+      shade.appendChild(opt);
+    }
+    shade.value = settings.shade;
+    shade.addEventListener("change", () => {
+      settings.shade = shade.value;
+      applySettings();
+    });
+    row("Wallpaper shade", shade);
+
+    const glassWrap = document.createElement("label");
+    glassWrap.className = "switch";
+    const glass = document.createElement("input");
+    glass.type = "checkbox";
+    glass.checked = !!settings.glass;
+    const knob = document.createElement("span");
+    knob.className = "knob";
+    glassWrap.append(glass, knob);
+    glass.addEventListener("change", () => {
+      settings.glass = glass.checked;
+      applySettings();
+    });
+    row("Liquid glass (joke)", glassWrap);
+    note(body, "Settings persist in this browser.");
+  }
+
+  function buildAbout(body) {
+    const lines = [
+      ["NodeDOS", "0.3.0 (wasm32)"],
+      ["Kernel", "C, freestanding, compiled to WebAssembly"],
+      ["Shell", "built-in, pipes and redirects"],
+      ["Filesystem", "RAMFS in-kernel; journaling NodeFS in progress"],
+      ["Desktop", "minimal window manager, 4 workspaces"],
+      ["Team", "user + Muse + Claude + ChatGPT + Mistral + Kimi"],
+    ];
+    for (const [key, value] of lines) {
+      const r = document.createElement("div");
+      r.className = "task-row";
+      const k = document.createElement("span");
+      k.textContent = key;
+      k.style.color = "var(--dim)";
+      const v = document.createElement("span");
+      v.textContent = value;
+      v.style.textAlign = "right";
+      r.append(k, v);
+      body.appendChild(r);
+    }
+    cmdButton(body, "neofetch", "neofetch");
+    cmdButton(body, "clawd", "clawd");
+    cmdButton(body, "mus", "mus");
+  }
+
+  /* --- boot integration --- */
+  applySettings();
+  refreshTaskbar();
+  window.addEventListener("nodedos:boot", () => {
+    desktopEl.hidden = false;
+    const bar = document.getElementById("bar");
+    if (bar) bar.style.display = "none";
+    openApp("terminal");
+  });
+
+  // Exposed for debugging and future host integration.
+  window.NodeDOSDesktop = { openApp, switchWorkspace, closeWindow };
+})();

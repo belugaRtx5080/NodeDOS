@@ -445,8 +445,13 @@ function startNodeDOS() {
   if (booted) return;
   booted = true;
   bootMenu.hidden = true;
+  // Let the desktop layer show itself and open the terminal window.
+  window.dispatchEvent(new CustomEvent("nodedos:boot"));
   boot();
 }
+
+// Bridge for the desktop layer and its apps.
+window.NodeDOSHost = { sendText, sendByte, focusKbd };
 document.getElementById("boot-nodedos").addEventListener("click", startNodeDOS);
 document.getElementById("boot-freedos").addEventListener("click", () => {
   bootNote.textContent = "Opening original FreeDOS 1.4 in a separate page (js-dos emulator)...";

@@ -62,3 +62,13 @@ Tab completion, and new commands: `grep`, `wc`, `head`, `tail`, `cp`,
 js-dos (DOSBox) emulator, as a separate page from the boot menu.
 Rebuild it with `python3 tools/make_freedos.py` after placing the
 official `144m/x86BOOT.img` at `freedos/freedos-1.4-boot.img`.
+
+## v0.3.0
+
+Minimal desktop: window manager with macOS-style controls, Windows 11-style
+taskbar, 4 workspaces, launcher, and apps (Terminal, Files, IDE, Calculator,
+Notes, Settings, About, System Monitor, Journal, Task Manager).
+Kernel journal with levels, sorting and a rate benchmark
+(`journal --errors`, `--sort=level`, `--reverse`, `--rate`), plus
+`fsck`, `df`, `du`, aliases and `which`. NodeFS design in
+`docs/nodefs-design.md`.
