@@ -613,6 +613,41 @@ body.liquid-glass #launcher {
   .meter .fill, .switch .knob::after { transition: none; }
 }
 
+/* Shader wallpaper canvas sits behind icons and windows. */
+#desk-shader {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+}
+#desk-icons, .window { z-index: 1; }
+
+/* Window open animation and focused depth. */
+@keyframes win-open {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+.window { animation: win-open 0.18s ease-out; }
+.window.focused {
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55),
+              0 0 0 1px color-mix(in srgb, var(--accent, #57c785) 35%, transparent);
+}
+
+/* Taskbar buttons lift on hover, launcher fades in. */
+#taskbar button { transition: transform 0.12s ease, background 0.12s ease; }
+#taskbar button:hover { transform: translateY(-3px); }
+@keyframes launcher-in {
+  from { opacity: 0; transform: translate(-50%, 8px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+#launcher:not([hidden]) { animation: launcher-in 0.16s ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .window, #launcher:not([hidden]) { animation: none; }
+  #taskbar button { transition: none; }
+}
+
 </style>
 </head>
 <body>
@@ -1143,7 +1178,7 @@ document.addEventListener("keydown", (e) => {
     }
   };
   const settings = Object.assign(
-    { accent: "#57c785", glass: false, shade: "#10151c" },
+    { accent: "#57c785", glass: false, shade: "#10151c", shader: "aurora" },
     JSON.parse(store.get(SETTINGS_KEY) || "{}")
   );
   function applySettings() {
@@ -1769,6 +1804,22 @@ document.addEventListener("keydown", (e) => {
       applySettings();
     });
     row("Liquid glass (joke)", glassWrap);
+
+    const shader = document.createElement("select");
+    for (const [name, value] of [["Aurora shader", "aurora"],
+                                 ["Grid shader", "grid"], ["Off", "off"]]) {
+      const opt = document.createElement("option");
+      opt.value = value;
+      opt.textContent = name;
+      shader.appendChild(opt);
+    }
+    shader.value = settings.shader || "aurora";
+    shader.addEventListener("change", () => {
+      settings.shader = shader.value;
+      applySettings();
+      startShader();
+    });
+    row("Wallpaper shader", shader);
     note(body, "Settings persist in this browser.");
   }
 
@@ -1798,6 +1849,90 @@ document.addEventListener("keydown", (e) => {
     cmdButton(body, "mus", "mus");
   }
 
+
+  /* --- WebGL wallpaper shader (aurora / grid), pauses when hidden --- */
+  const shaderCanvas = document.createElement("canvas");
+  shaderCanvas.id = "desk-shader";
+  desktopEl.prepend(shaderCanvas);
+  let shaderRaf = 0;
+  function startShader() {
+    cancelAnimationFrame(shaderRaf);
+    const mode = settings.shader || "aurora";
+    shaderCanvas.style.display = mode === "off" ? "none" : "block";
+    if (mode === "off") return;
+    const gl = shaderCanvas.getContext("webgl", { antialias: false });
+    if (!gl) { shaderCanvas.style.display = "none"; return; }
+    const vs = "attribute vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }";
+    const fsAurora = `precision mediump float;
+      uniform float t; uniform vec2 r; uniform vec3 accent;
+      void main(){
+        vec2 uv = gl_FragCoord.xy / r;
+        float wave = sin(uv.x*4.0 + t*0.25) * 0.12
+                   + sin(uv.x*9.0 - t*0.17) * 0.05;
+        float band = smoothstep(0.55, 0.0, abs(uv.y - 0.72 - wave));
+        float band2 = smoothstep(0.4, 0.0, abs(uv.y - 0.45 + wave*1.4));
+        vec3 base = mix(vec3(0.03,0.04,0.06), vec3(0.07,0.09,0.12), uv.y);
+        vec3 col = base + accent * band * 0.20
+                 + vec3(0.35,0.45,0.65) * band2 * 0.10;
+        float vig = smoothstep(1.25, 0.35, length(uv - 0.5));
+        gl_FragColor = vec4(col * (0.55 + 0.45*vig), 1.0);
+      }`;
+    const fsGrid = `precision mediump float;
+      uniform float t; uniform vec2 r; uniform vec3 accent;
+      void main(){
+        vec2 uv = gl_FragCoord.xy / r;
+        vec2 g = abs(fract(uv * vec2(28.0, 18.0)) - 0.5);
+        float line = smoothstep(0.48, 0.5, max(g.x, g.y));
+        float pulse = 0.5 + 0.5 * sin(t*0.6 + uv.x*6.0 + uv.y*4.0);
+        vec3 base = mix(vec3(0.03,0.04,0.06), vec3(0.06,0.08,0.11), uv.y);
+        gl_FragColor = vec4(base + accent * line * (0.05 + 0.07*pulse), 1.0);
+      }`;
+    function compile(type, src) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      return sh;
+    }
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, vs));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER,
+                                   mode === "grid" ? fsGrid : fsAurora));
+    gl.linkProgram(prog);
+    gl.useProgram(prog);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER,
+                  new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, "p");
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    const tLoc = gl.getUniformLocation(prog, "t");
+    const rLoc = gl.getUniformLocation(prog, "r");
+    const aLoc = gl.getUniformLocation(prog, "accent");
+    const hex = settings.accent || "#57c785";
+    const accentRgb = [1, 3, 5].map(i => parseInt(hex.substr(i, 2), 16) / 255);
+    const t0 = performance.now();
+    let last = 0;
+    function frame(now) {
+      shaderRaf = requestAnimationFrame(frame);
+      if (desktopEl.hidden || document.hidden) return;
+      if (now - last < 33) return; /* cap at ~30 fps to save battery */
+      last = now;
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const w = Math.floor(innerWidth * dpr), h = Math.floor(innerHeight * dpr);
+      if (shaderCanvas.width !== w || shaderCanvas.height !== h) {
+        shaderCanvas.width = w;
+        shaderCanvas.height = h;
+        gl.viewport(0, 0, w, h);
+      }
+      gl.uniform1f(tLoc, (now - t0) / 1000);
+      gl.uniform2f(rLoc, w, h);
+      gl.uniform3fv(aLoc, accentRgb);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    shaderRaf = requestAnimationFrame(frame);
+  }
+
   /* --- boot integration --- */
   applySettings();
   refreshTaskbar();
@@ -1806,6 +1941,7 @@ document.addEventListener("keydown", (e) => {
     const bar = document.getElementById("bar");
     if (bar) bar.style.display = "none";
     openApp("terminal");
+    startShader();
   });
 
   // Exposed for debugging and future host integration.
