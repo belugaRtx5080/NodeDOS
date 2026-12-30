@@ -1,4 +1,4 @@
-/* NodeDOS kernel v0.3 — boot log, terminal line discipline, shell, RAMFS.
+/* NodeDOS kernel v0.3.2 — boot log, terminal line discipline, shell, RAMFS.
  *
  * Freestanding C11, no libc, no Emscripten. The browser host provides only
  * term_write and clock_ms; everything else (parsing, filesystem, commands)
@@ -178,7 +178,7 @@ static void fs_init(void) {
     (void)bin;
     int motd = fs_alloc("motd", etc, 0);
     k_strcpy(fs[motd].content,
-             "Welcome to NodeDOS 0.3.0\n"
+             "Welcome to NodeDOS 0.3.2\n"
              "Type 'help' to list commands.\n", FS_CONTENT_MAX);
     int rc = fs_alloc("rc", etc, 0);
     k_strcpy(fs[rc].content, "# /etc/rc - NodeDOS startup\n", FS_CONTENT_MAX);
@@ -228,7 +228,7 @@ static void env_set(const char *name, const char *value) {
 }
 
 
-#define JOURNAL_MAX 256
+#define JOURNAL_MAX 4096
 typedef struct {
     unsigned int seq;
     unsigned int ms;
@@ -236,6 +236,9 @@ typedef struct {
     char msg[96];
 } journal_entry_t;
 static journal_entry_t journal[JOURNAL_MAX];
+/* Snapshot area so `journal --rate` can benchmark the real log path
+ * without destroying the recorded history. */
+static journal_entry_t journal_backup[JOURNAL_MAX];
 static unsigned int journal_seq;
 static int journal_count;
 
@@ -262,7 +265,7 @@ static void shell_prompt(void) {
 }
 
 static void print_boot_log(void) {
-    k_puts("\nNodeDOS 0.3.0 (wasm32) #1: Mon Dec 28 23:03:00 JST 2026\n");
+    k_puts("\nNodeDOS 0.3.2 (wasm32) #1: Mon Dec 28 23:03:00 JST 2026\n");
     k_puts("    root@nodedos:/usr/src/nodedos\n");
     k_puts("cpu0: WebAssembly virtual CPU, 1 core\n");
     k_puts("real mem  = 67108864 (64 MB)\n");
@@ -327,7 +330,8 @@ static void cmd_help(void) {
            "  env/export      environment variables\n"
            "  uptime          time since boot\n"
            "  calc <expr>     integer calculator\n"
-           "  journal [--errors] [--sort=level] [--reverse] [--rate]\n"
+           "  journal [--errors] [--sort=level] [--reverse] [--tail=N]\n"
+           "  journal --stats | --rate | --clear\n"
            "  fsck/df/du      filesystem check and usage\n"
            "  alias/ll/la/..  shell aliases\n"
            "pipes |, redirects > >>, ; && ||, $VAR, Tab completion\n");
@@ -340,7 +344,7 @@ static int run_command(char *buf) {
     const char *cmd = argv[0];
 
     if (k_strcmp(cmd, "help") == 0) { cmd_help(); return 0; }
-    if (k_strcmp(cmd, "ver") == 0) { k_puts("NodeDOS 0.3.0\n"); return 0; }
+    if (k_strcmp(cmd, "ver") == 0) { k_puts("NodeDOS 0.3.2\n"); return 0; }
     if (k_strcmp(cmd, "clawd") == 0) {
         k_puts("   \u2584\u2588\u2588\u2588\u2588\u2584\n"
                "  \u2588\u2588 o  o \u2588\u2588   Clawd, kernel crab\n"
@@ -357,7 +361,7 @@ static int run_command(char *buf) {
         return 0;
     }
     if (k_strcmp(cmd, "neofetch") == 0) {
-        k_puts("NodeDOS 0.3.0 (wasm32)\n"
+        k_puts("NodeDOS 0.3.2 (wasm32)\n"
                "Kernel: C11 freestanding -> WebAssembly\n"
                "Shell: built-in, RAMFS: in-kernel\n"
                "Host: browser terminal, phone-first\n"
@@ -369,7 +373,7 @@ static int run_command(char *buf) {
     if (k_strcmp(cmd, "dmesg") == 0) { print_boot_log(); return 0; }
     if (k_strcmp(cmd, "uname") == 0) {
         if (argc > 1 && k_strcmp(argv[1], "-a") == 0)
-            k_puts("NodeDOS nodedos 0.1.0 wasm32\n");
+            k_puts("NodeDOS nodedos 0.3.2 wasm32\n");
         else
             k_puts("NodeDOS\n");
         return 0;
@@ -670,31 +674,93 @@ static int run_command(char *buf) {
 
 
     if (k_strcmp(cmd, "journal") == 0) {
-        int only_errors = 0, sort_level = 0, reverse = 0;
+        int only_errors = 0, sort_level = 0, reverse = 0, tail = 0;
         for (int i = 1; i < argc; i++) {
             if (k_strcmp(argv[i], "--errors") == 0) only_errors = 1;
             else if (k_strcmp(argv[i], "--sort=level") == 0) sort_level = 1;
             else if (k_strcmp(argv[i], "--reverse") == 0) reverse = 1;
-            else if (k_strcmp(argv[i], "--rate") == 0) {
-                /* Benchmark: entries the journal can absorb per second. */
+            else if (k_strncmp(argv[i], "--tail=", 7) == 0 ||
+                     k_strcmp(argv[i], "--tail") == 0) {
+                const char *t = argv[i][6] == '=' ? argv[i] + 7
+                                : (i + 1 < argc ? argv[++i] : "");
+                tail = 0;
+                for (; *t >= '0' && *t <= '9'; t++)
+                    tail = tail * 10 + (*t - '0');
+                if (tail <= 0) {
+                    k_puts("journal: --tail needs a positive count\n");
+                    return 1;
+                }
+            } else if (k_strcmp(argv[i], "--stats") == 0) {
+                unsigned int by_level[4] = {0, 0, 0, 0};
+                unsigned int first = journal_seq - (unsigned int)journal_count;
+                for (int j = 0; j < journal_count; j++) {
+                    int slot = (int)((first + (unsigned int)j) % JOURNAL_MAX);
+                    int lv = journal[slot].level;
+                    if (lv >= 0 && lv < 4) by_level[lv]++;
+                }
+                k_puts("journal: capacity ");
+                k_putuint(JOURNAL_MAX);
+                k_puts(", retained ");
+                k_putuint((unsigned int)journal_count);
+                k_puts(", total ");
+                k_putuint(journal_seq);
+                k_puts(", overwritten ");
+                k_putuint(journal_seq - (unsigned int)journal_count);
+                k_puts("\nlevels: DBG ");
+                k_putuint(by_level[0]);
+                k_puts(" INFO ");
+                k_putuint(by_level[1]);
+                k_puts(" WARN ");
+                k_putuint(by_level[2]);
+                k_puts(" ERR ");
+                k_putuint(by_level[3]);
+                k_putc('\n');
+                return 0;
+            } else if (k_strcmp(argv[i], "--clear") == 0) {
+                journal_count = 0;
+                journal_log(1, "journal: cleared by user");
+                k_puts("journal: cleared (sequence numbers keep counting)\n");
+                return 0;
+            } else if (k_strcmp(argv[i], "--rate") == 0) {
+                /* Benchmark the real log path, then restore the history
+                 * so the probe entries do not evict real events. */
+                for (int j = 0; j < JOURNAL_MAX; j++)
+                    journal_backup[j] = journal[j];
+                unsigned int saved_seq = journal_seq;
+                int saved_count = journal_count;
                 double t0 = host_clock_ms();
-                int n = 20000;
+                int n = 100000;
                 for (int j = 0; j < n; j++) journal_log(0, "bench: rate probe");
                 double dt = host_clock_ms() - t0;
+                for (int j = 0; j < JOURNAL_MAX; j++)
+                    journal[j] = journal_backup[j];
+                journal_seq = saved_seq;
+                journal_count = saved_count;
                 if (dt < 1) dt = 1;
                 k_puts("journal rate: ");
                 k_putuint((unsigned int)(n * 1000.0 / dt));
-                k_puts(" entries/sec\n");
+                k_puts(" entries/sec (history preserved)\n");
+                journal_log(0, "journal: rate probe done, history preserved");
                 return 0;
+            } else {
+                k_puts("journal: unknown option ");
+                k_puts(argv[i]);
+                k_puts("\nusage: journal [--errors] [--sort=level] "
+                       "[--reverse] [--tail=N] [--stats] [--rate] [--clear]\n");
+                return 1;
             }
         }
-        int idx[JOURNAL_MAX];
+        static int idx[JOURNAL_MAX];
         int n = 0;
         unsigned int first = journal_seq - (unsigned int)journal_count;
         for (int i = 0; i < journal_count; i++) {
             int slot = (int)((first + (unsigned int)i) % JOURNAL_MAX);
             if (only_errors && journal[slot].level < 3) continue;
             idx[n++] = slot;
+        }
+        if (tail > 0 && tail < n) {
+            for (int i = 0; i < tail; i++) idx[i] = idx[n - tail + i];
+            n = tail;
         }
         if (sort_level) {
             for (int i = 0; i < n; i++)
@@ -743,7 +809,7 @@ static int run_command(char *buf) {
                    "alias gs='journal --errors'\n");
             return 0;
         }
-        k_puts("alias: built-in aliases only in v0.3\n");
+        k_puts("alias: built-in aliases only in v0.3.2\n");
         return 0;
     }
     if (k_strcmp(cmd, "ll") == 0 || k_strcmp(cmd, "la") == 0) {
@@ -812,6 +878,23 @@ static int run_command(char *buf) {
                 k_puts(path);
                 k_putc('\n');
             }
+        return 0;
+    }
+
+
+    if (k_strcmp(cmd, "newyear") == 0) {
+        /* Seconds until 2027-01-01 00:00 JST (epoch 1798729200). */
+        long left = 1798729200L - (long)(host_clock_ms() / 1000.0);
+        if (left <= 0) {
+            k_puts("Happy New Year 2027! NodeDOS survived its first year.\n");
+            return 0;
+        }
+        k_puts("New Year 2027 in ");
+        k_putuint((unsigned int)(left / 86400)); k_puts("d ");
+        k_putuint((unsigned int)((left / 3600) % 24)); k_puts("h ");
+        k_putuint((unsigned int)((left / 60) % 60)); k_puts("m ");
+        k_putuint((unsigned int)(left % 60)); k_puts("s\n");
+        journal_log(1, "newyear: countdown checked");
         return 0;
     }
 
@@ -983,7 +1066,7 @@ static const char *command_names[] = {
     "rm", "dmesg", "ps", "free", "whoami", "date", "clear", "ver",
     "neofetch", "clawd", "mus", "grep", "wc", "head", "tail", "cp", "mv",
     "tree", "history", "env", "export", "uptime", "calc", "true", "false",
-    "journal", "logtest", "alias", "ll", "la", "which", "fsck", "df", "du",
+    "journal", "logtest", "newyear", "alias", "ll", "la", "which", "fsck", "df", "du",
     0
 };
 

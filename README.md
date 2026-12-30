@@ -72,3 +72,13 @@ Kernel journal with levels, sorting and a rate benchmark
 (`journal --errors`, `--sort=level`, `--reverse`, `--rate`), plus
 `fsck`, `df`, `du`, aliases and `which`. NodeFS design in
 `docs/nodefs-design.md`.
+
+## v0.3.2
+
+Kernel journal ring grows 256 -> 4096 entries. New `journal --stats`
+(capacity / retained / total / overwritten, counts per level),
+`journal --tail=N`, `journal --clear`, and unknown options now error
+instead of being ignored. `journal --rate` benchmarks 100,000 entries
+through the real log path and then restores the recorded history, so
+the probe no longer evicts real events. `uname -a` reports the real
+version again. Desktop Journal app gains Last 20 / Stats / Rate buttons.

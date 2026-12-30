@@ -56,20 +56,24 @@ WebAssembly.instantiate(bytes, imports).then((result) => {
   type("journal\n");
   type("journal --errors\n");
   type("journal --rate\n");
+  type("journal --stats\n");
+  type("journal --tail=3\n");
+  type("journal --bogus\n");
   type("fsck\n");
   type("df\n");
   type("ll\n");
+  type("newyear\n");
   type("nosuchcmd\n");
 
   process.stdout.write(output);
   console.log(`boot_rc=${rc} kernel.wasm=${bytes.length} bytes`);
 
   const expect = [
-    "NodeDOS 0.3.0",
+    "NodeDOS 0.3.2",
     "Welcome to NodeDOS",
     "nodedos:/home/user% ",
     "commands:",
-    "NodeDOS nodedos 0.1.0 wasm32",
+    "NodeDOS nodedos 0.3.2 wasm32",
     "readme.txt",
     "hello nodedos",
     "/home/user/test",
@@ -84,10 +88,14 @@ WebAssembly.instantiate(bytes, imports).then((result) => {
     "two",
     "copy.txt",
     "kernel: boot started",
-    "entries/sec",
+    "entries/sec (history preserved)",
+    "journal: capacity 4096",
+    "levels: DBG",
+    "journal: unknown option --bogus",
     "fsck:",
     "0 errors",
     "ramfs0",
+    "New Year 2027 in",
     "nosuchcmd: command not found",
   ];
   let failed = false;

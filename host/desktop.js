@@ -129,7 +129,7 @@
 
   /* --- launcher --- */
   const launcherTitle = document.createElement("h2");
-  launcherTitle.textContent = "NodeDOS 0.3.0 — applications";
+  launcherTitle.textContent = "NodeDOS 0.3.2 — applications";
   const launcherGrid = document.createElement("div");
   launcherGrid.className = "launcher-grid";
   for (const app of APPS) {
@@ -570,6 +570,9 @@
     cmdButton(body, "Errors only", "journal --errors");
     cmdButton(body, "Warnings", "journal --sort=level");
     cmdButton(body, "Entry count", "journal | wc");
+    cmdButton(body, "Last 20", "journal --tail=20");
+    cmdButton(body, "Stats", "journal --stats");
+    cmdButton(body, "Rate (keeps history)", "journal --rate");
     cmdButton(body, "Boot log (dmesg)", "dmesg");
   }
 
@@ -672,7 +675,7 @@
 
   function buildAbout(body) {
     const lines = [
-      ["NodeDOS", "0.3.0 (wasm32)"],
+      ["NodeDOS", "0.3.2 (wasm32)"],
       ["Kernel", "C, freestanding, compiled to WebAssembly"],
       ["Shell", "built-in, pipes and redirects"],
       ["Filesystem", "RAMFS in-kernel; journaling NodeFS in progress"],
