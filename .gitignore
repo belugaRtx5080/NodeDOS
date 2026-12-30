@@ -2,3 +2,5 @@ build/
 freedos/*.img
 freedos/emu/
 dist/freedos-full.html
+ai/data/
+ai/checkpoint.npz

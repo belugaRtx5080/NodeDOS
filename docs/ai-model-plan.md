@@ -6,7 +6,7 @@ Decided with the user on 2026-12-30.
 
 - Byte-level tiny transformer, about 500k parameters, all weights inside
   the kernel (int8, roughly 500 KB).
-- Indicative shape: 4 layers, d_model 192, context 192, vocab 256 bytes.
+- Indicative shape: 4 layers, d_model 96, context 128, 505536 parameters, vocab 256 bytes.
 - Inference in freestanding C inside the kernel, exposed as `ai <text>`.
 - Training on the Muse VM (4 vCPU AMD EPYC, no GPU) with a C trainer;
   weights exported to a generated header.
