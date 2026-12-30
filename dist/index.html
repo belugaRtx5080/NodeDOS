@@ -1237,12 +1237,18 @@ document.getElementById("boot-freedos").addEventListener("click", () => {
   dosEl.style.cssText = "width:100%;height:calc(100% - 56px)";
   overlay.append(bar, dosEl);
   document.body.appendChild(overlay);
+  const CDNS = [
+    "https://v8.js-dos.com/latest",
+    "https://cdn.jsdelivr.net/npm/js-dos@8.5.4/dist",
+    "https://unpkg.com/js-dos@8.5.4/dist",
+  ];
+  let cdnIndex = 0;
   const css = document.createElement("link");
   css.rel = "stylesheet";
-  css.href = "https://v8.js-dos.com/latest/js-dos.css";
+  css.href = CDNS[0] + "/js-dos.css";
   document.head.appendChild(css);
   const script = document.createElement("script");
-  script.src = "https://v8.js-dos.com/latest/js-dos.js";
+  script.src = CDNS[0] + "/js-dos.js";
   script.onload = () => {
     const bin = atob(window.FREEDOS_BUNDLE_B64);
     const bytes = new Uint8Array(bin.length);
@@ -1251,7 +1257,13 @@ document.getElementById("boot-freedos").addEventListener("click", () => {
     Dos(dosEl, { url: url });
   };
   script.onerror = () => {
-    bootNote.textContent = "FreeDOS: could not load js-dos CDN, check connection.";
+    cdnIndex++;
+    if (cdnIndex < CDNS.length) {
+      css.href = CDNS[cdnIndex] + "/js-dos.css";
+      script.src = CDNS[cdnIndex] + "/js-dos.js";
+      return;
+    }
+    bootNote.textContent = "FreeDOS: player blocked here. Open this file in Chrome.";
     overlay.remove();
   };
   document.head.appendChild(script);
