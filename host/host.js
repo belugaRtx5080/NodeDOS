@@ -454,8 +454,44 @@ function startNodeDOS() {
 window.NodeDOSHost = { sendText, sendByte, focusKbd };
 document.getElementById("boot-nodedos").addEventListener("click", startNodeDOS);
 document.getElementById("boot-freedos").addEventListener("click", () => {
-  bootNote.textContent = "Opening original FreeDOS 1.4 in a separate page (js-dos emulator)...";
-  window.open("https://belugartx5080.github.io/NodeDOS/dist/freedos.html", "_blank");
+  // Boot original FreeDOS 1.4 in-place: js-dos player from CDN, bundle
+  // embedded base64, so no GitHub Pages or separate page is needed.
+  bootNote.textContent = "Loading FreeDOS 1.4 (js-dos emulator)...";
+  const overlay = document.createElement("div");
+  overlay.id = "freedos-overlay";
+  overlay.style.cssText = "position:fixed;inset:0;z-index:10000;background:#0a0e12";
+  const bar = document.createElement("div");
+  bar.style.cssText = "display:flex;justify-content:space-between;align-items:center;" +
+    "padding:8px 12px;color:#c9d4e0;font:14px ui-monospace,monospace";
+  bar.innerHTML = "<span><b style='color:#57c785'>FreeDOS 1.4</b> original boot floppy</span>";
+  const close = document.createElement("button");
+  close.textContent = "Close";
+  close.style.cssText = "min-height:40px;padding:6px 14px;background:#1c232e;" +
+    "color:#e8f0fb;border:1px solid #3a4656;cursor:pointer";
+  close.addEventListener("click", () => overlay.remove());
+  bar.appendChild(close);
+  const dosEl = document.createElement("div");
+  dosEl.style.cssText = "width:100%;height:calc(100% - 56px)";
+  overlay.append(bar, dosEl);
+  document.body.appendChild(overlay);
+  const css = document.createElement("link");
+  css.rel = "stylesheet";
+  css.href = "https://v8.js-dos.com/latest/js-dos.css";
+  document.head.appendChild(css);
+  const script = document.createElement("script");
+  script.src = "https://v8.js-dos.com/latest/js-dos.js";
+  script.onload = () => {
+    const bin = atob(window.FREEDOS_BUNDLE_B64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/zip" }));
+    Dos(dosEl, { url: url });
+  };
+  script.onerror = () => {
+    bootNote.textContent = "FreeDOS: could not load js-dos CDN, check connection.";
+    overlay.remove();
+  };
+  document.head.appendChild(script);
 });
 document.addEventListener("keydown", (e) => {
   if (booted) return;
