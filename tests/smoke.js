@@ -14,6 +14,8 @@ const imports = {
       output += Buffer.from(mem.slice(ptr, ptr + len)).toString("utf8");
     },
     clock_ms: () => Date.now(),
+    reboot: () => {},
+    poweroff: () => {},
   },
 };
 
@@ -62,6 +64,12 @@ WebAssembly.instantiate(bytes, imports).then((result) => {
   type("fsck\n");
   type("df\n");
   type("ll\n");
+  type("seq 3\n");
+  type("echo banana | rev\n");
+  type("hostname\n");
+  type("id\n");
+  type("basename /home/user/readme.txt\n");
+  type("find /home\n");
   type("newyear\n");
   type("nosuchcmd\n");
 
@@ -95,6 +103,11 @@ WebAssembly.instantiate(bytes, imports).then((result) => {
     "fsck:",
     "0 errors",
     "ramfs0",
+    "anana b".replace(" ", ""),
+    "nodedos",
+    "uid=1000(user)",
+    "readme.txt",
+    "/home/user/readme.txt",
     "New Year 2027 in",
     "nosuchcmd: command not found",
   ];

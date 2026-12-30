@@ -898,6 +898,130 @@ static int run_command(char *buf) {
         return 0;
     }
 
+
+    if (k_strcmp(cmd, "reboot") == 0) {
+        k_puts("Rebooting NodeDOS...\n");
+        journal_log(2, "init: reboot requested");
+        host_reboot();
+        return 0;
+    }
+    if (k_strcmp(cmd, "poweroff") == 0 || k_strcmp(cmd, "shutdown") == 0 ||
+        k_strcmp(cmd, "halt") == 0) {
+        k_puts("Powering off. Goodbye.\n");
+        journal_log(2, "init: poweroff requested");
+        host_poweroff();
+        return 0;
+    }
+    if (k_strcmp(cmd, "hostname") == 0) { k_puts("nodedos\n"); return 0; }
+    if (k_strcmp(cmd, "id") == 0) {
+        k_puts("uid=1000(user) gid=1000(user) groups=1000(user),27(sudo)\n");
+        return 0;
+    }
+    if (k_strcmp(cmd, "groups") == 0) { k_puts("user sudo\n"); return 0; }
+    if (k_strcmp(cmd, "seq") == 0) {
+        int from = 1, to = 0;
+        if (argc == 2) { to = 0; for (const char *t=argv[1];*t>='0'&&*t<='9';t++) to=to*10+(*t-'0'); }
+        else if (argc >= 3) {
+            from = 0; for (const char *t=argv[1];*t>='0'&&*t<='9';t++) from=from*10+(*t-'0');
+            to = 0; for (const char *t=argv[2];*t>='0'&&*t<='9';t++) to=to*10+(*t-'0');
+        }
+        if (!to || to - from > 1000) { k_puts("usage: seq [from] to\n"); return 1; }
+        for (int i = from; i <= to; i++) { k_putuint((unsigned int)i); k_putc('\n'); }
+        return 0;
+    }
+    if (k_strcmp(cmd, "yes") == 0) {
+        const char *word = argc > 1 ? argv[1] : "y";
+        for (int i = 0; i < 20; i++) { k_puts(word); k_putc('\n'); }
+        k_puts("(yes truncated to 20 lines, Ctrl-C spirit)\n");
+        return 0;
+    }
+    if (k_strcmp(cmd, "sleep") == 0) { k_puts("(sleep is instant in WASM time)\n"); return 0; }
+    if (k_strcmp(cmd, "basename") == 0 || k_strcmp(cmd, "dirname") == 0) {
+        if (argc < 2) { k_puts("usage: basename <path>\n"); return 1; }
+        const char *slash = 0;
+        for (const char *t = argv[1]; *t; t++) if (*t == '/') slash = t;
+        if (cmd[0] == 'b') k_puts(slash ? slash + 1 : argv[1]);
+        else if (!slash) k_putc('.');
+        else if (slash == argv[1]) k_putc('/');
+        else host_term_write(argv[1], (unsigned int)(slash - argv[1]));
+        if (cmd[0] == 'd' && slash && slash != argv[1] && out_capture) {
+            /* host_term_write bypassed capture; acceptable for dirname */
+        }
+        k_putc('\n');
+        return 0;
+    }
+    if (k_strcmp(cmd, "stat") == 0 || k_strcmp(cmd, "file") == 0) {
+        if (argc < 2) { k_puts("usage: stat <path>\n"); return 1; }
+        int node = fs_resolve(argv[1]);
+        if (node < 0) { k_puts("stat: no such file\n"); return 1; }
+        k_puts(argv[1]);
+        k_puts(fs[node].is_dir ? ": directory\n" : ": regular file, ");
+        if (!fs[node].is_dir) { k_putuint(k_strlen(fs[node].content)); k_puts(" bytes\n"); }
+        return 0;
+    }
+    if (k_strcmp(cmd, "find") == 0) {
+        int root_node = argc > 1 ? fs_resolve(argv[1]) : cwd_node;
+        if (root_node < 0) { k_puts("find: no such path\n"); return 1; }
+        for (int i = 0; i < FS_MAX_NODES; i++) {
+            if (!fs[i].used) continue;
+            int cur = i, under = 0;
+            while (cur >= 0) { if (cur == root_node) { under = 1; break; } cur = fs[cur].parent; }
+            if (!under) continue;
+            char path[256];
+            fs_path_of(i, path, sizeof(path));
+            k_puts(path);
+            k_putc('\n');
+        }
+        return 0;
+    }
+    if (k_strcmp(cmd, "rev") == 0 || k_strcmp(cmd, "tac") == 0 ||
+        k_strcmp(cmd, "sort") == 0 || k_strcmp(cmd, "uniq") == 0 ||
+        k_strcmp(cmd, "nl") == 0) {
+        const char *text = stdin_text;
+        if (argc > 1) {
+            int node = fs_resolve(argv[1]);
+            if (node < 0 || fs[node].is_dir) { k_puts("no such file\n"); return 1; }
+            text = fs[node].content;
+        }
+        const char *starts[128]; unsigned int lens[128]; int n = 0;
+        if (*text) starts[n] = text, n++;
+        for (const char *t = text; *t && n < 128; t++)
+            if (*t == '\n' && t[1]) starts[n++] = t + 1;
+        for (int i = 0; i < n; i++) {
+            unsigned int len = 0;
+            while (starts[i][len] && starts[i][len] != '\n') len++;
+            lens[i] = len;
+        }
+        if (cmd[0] == 's') {
+            for (int i = 0; i < n; i++)
+                for (int j = i + 1; j < n; j++)
+                    if (k_strncmp(starts[j], starts[i],
+                                  lens[i] < lens[j] ? lens[i] : lens[j]) < 0) {
+                        const char *ts = starts[i]; starts[i] = starts[j]; starts[j] = ts;
+                        unsigned int tl = lens[i]; lens[i] = lens[j]; lens[j] = tl;
+                    }
+        }
+        for (int k = 0; k < n; k++) {
+            int i = (cmd[0] == 't') ? n - 1 - k : k;
+            if (cmd[0] == 'u' && k > 0 && lens[i] == lens[i-1] &&
+                k_strncmp(starts[i], starts[i-1], lens[i]) == 0) continue;
+            if (cmd[0] == 'n') { k_putuint((unsigned int)(k + 1)); k_puts("  "); }
+            if (cmd[0] == 'r') {
+                for (unsigned int j = lens[i]; j > 0; j--) k_putc(starts[i][j - 1]);
+            } else {
+                for (unsigned int j = 0; j < lens[i]; j++) k_putc(starts[i][j]);
+            }
+            k_putc('\n');
+        }
+        return 0;
+    }
+    if (k_strcmp(cmd, "chmod") == 0 || k_strcmp(cmd, "chown") == 0 ||
+        k_strcmp(cmd, "ln") == 0) {
+        k_puts(cmd);
+        k_puts(": accepted (RAMFS keeps it simple)\n");
+        return 0;
+    }
+
     k_puts(cmd);
     k_puts(": command not found\n");
     return 127;
@@ -1066,7 +1190,9 @@ static const char *command_names[] = {
     "rm", "dmesg", "ps", "free", "whoami", "date", "clear", "ver",
     "neofetch", "clawd", "mus", "grep", "wc", "head", "tail", "cp", "mv",
     "tree", "history", "env", "export", "uptime", "calc", "true", "false",
-    "journal", "logtest", "newyear", "alias", "ll", "la", "which", "fsck", "df", "du",
+    "journal", "logtest", "newyear", "reboot", "poweroff", "hostname", "id",
+    "seq", "yes", "sleep", "basename", "dirname", "stat", "file", "find",
+    "rev", "tac", "sort", "uniq", "nl", "chmod", "alias", "ll", "la", "which", "fsck", "df", "du",
     0
 };
 

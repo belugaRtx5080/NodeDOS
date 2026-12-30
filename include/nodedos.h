@@ -20,6 +20,12 @@ void host_term_write(const char *ptr, unsigned int len);
 __attribute__((import_module("host"), import_name("clock_ms")))
 double host_clock_ms(void);
 
+__attribute__((import_module("host"), import_name("reboot")))
+void host_reboot(void);
+
+__attribute__((import_module("host"), import_name("poweroff")))
+void host_poweroff(void);
+
 /* Kernel exports: called by the host. */
 __attribute__((export_name("kernel_boot"))) int kernel_boot(void);
 __attribute__((export_name("kernel_abi_version"))) int kernel_abi_version(void);

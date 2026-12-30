@@ -323,6 +323,15 @@ async function boot() {
           termWrite(chunk);
         },
         clock_ms: () => Date.now(),
+        reboot: () => { location.reload(); },
+        poweroff: () => {
+          document.body.innerHTML =
+            "<div style='height:100%;display:flex;align-items:center;" +
+            "justify-content:center;background:#000;color:#57c785;" +
+            "font:16px ui-monospace,monospace;text-align:center'>" +
+            "NodeDOS powered off.<br>Tap to boot again.</div>";
+          document.body.addEventListener("click", () => location.reload());
+        },
       },
     };
 
