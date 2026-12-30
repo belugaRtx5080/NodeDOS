@@ -1233,9 +1233,12 @@ document.getElementById("boot-freedos").addEventListener("click", () => {
     "color:#e8f0fb;border:1px solid #3a4656;cursor:pointer";
   close.addEventListener("click", () => overlay.remove());
   bar.appendChild(close);
+  const status = document.createElement("div");
+  status.style.cssText = "padding:24px;color:#9aa8b8;font:14px ui-monospace,monospace";
+  status.textContent = "Loading DOSBox emulator (a few MB, may take a while on roaming)...";
   const dosEl = document.createElement("div");
   dosEl.style.cssText = "width:100%;height:calc(100% - 56px)";
-  overlay.append(bar, dosEl);
+  overlay.append(bar, status, dosEl);
   document.body.appendChild(overlay);
   const CDNS = [
     "https://v8.js-dos.com/latest",
@@ -1254,7 +1257,8 @@ document.getElementById("boot-freedos").addEventListener("click", () => {
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     const url = URL.createObjectURL(new Blob([bytes], { type: "application/zip" }));
-    Dos(dosEl, { url: url });
+    Dos(dosEl, { url: url }).then(() => { status.remove(); })
+      .catch(() => { status.textContent = "Emulator failed to start. Try Chrome."; });
   };
   script.onerror = () => {
     cdnIndex++;
