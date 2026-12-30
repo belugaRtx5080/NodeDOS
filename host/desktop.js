@@ -14,6 +14,7 @@
   const store = {
     get(key) {
       if (window.hatchWidget) return window.hatchWidget.getState({})[key] || null;
+      try { return localStorage.getItem(key); } catch (e) {}
       return memStore[key] || null;
     },
     set(key, value) {
@@ -21,15 +22,29 @@
         const st = window.hatchWidget.getState({});
         st[key] = value;
         window.hatchWidget.setState(st);
-      } else memStore[key] = value;
+      } else {
+        memStore[key] = value;
+        try { localStorage.setItem(key, value); } catch (e) {}
+      }
     }
   };
   const settings = Object.assign(
     { accent: "#ffffff", glass: false, shade: "#000000", shader: "aurora" },
     JSON.parse(store.get(SETTINGS_KEY) || "{}")
   );
+  function tones(hex) {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    const h = !d ? 0 : 60 * (mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4);
+    const s = d ? d / (1 - Math.abs(mx + mn - 1)) : 0;
+    const c = (k, l) => `hsl(${Math.round(h)} ${Math.round(s * k)}% ${l}%)`;
+    return { "--accent": s < 0.08 ? "#ffffff" : c(90, 74), "--on-accent": "#000000",
+      "--accent-container": c(45, 22), "--tone-1": c(14, 6), "--tone-2": c(16, 10),
+      "--tone-3": c(18, 16), "--outline": c(16, 28) };
+  }
   function applySettings() {
-    document.documentElement.style.setProperty("--accent", settings.accent);
+    for (const [k, v] of Object.entries(tones(settings.accent)))
+      document.documentElement.style.setProperty(k, v);
     document.documentElement.style.setProperty("--desk-shade", settings.shade);
     document.body.classList.toggle("liquid-glass", !!settings.glass);
     store.set(SETTINGS_KEY, JSON.stringify(settings));
@@ -91,9 +106,13 @@
   const startBtn = document.createElement("button");
   startBtn.id = "start-btn";
   startBtn.type = "button";
-  startBtn.innerHTML = '<span class="glyph">◆</span><span>Start</span>';
+  startBtn.innerHTML = '<span class="glyph">◆</span><span>Menu</span>';
   startBtn.addEventListener("click", () => {
     launcherEl.hidden = !launcherEl.hidden;
+    if (launcherEl.hidden) return;
+    search.value = "";
+    filterApps();
+    if (matchMedia("(pointer: fine)").matches) search.focus();
   });
 
   const taskAppsEl = document.createElement("div");
@@ -108,7 +127,8 @@
     b.type = "button";
     b.textContent = String(i + 1);
     b.title = "Workspace " + (i + 1);
-    b.addEventListener("click", () => switchWorkspace(i));
+    // Phones show only the active workspace; tapping it cycles.
+    b.addEventListener("click", () => switchWorkspace(innerWidth <= 640 ? (currentWorkspace + 1) % 4 : i));
     wsButtons.push(b);
     wsSwitchEl.appendChild(b);
   }
@@ -145,7 +165,23 @@
     });
     launcherGrid.appendChild(b);
   }
-  launcherEl.append(launcherTitle, launcherGrid);
+  const search = document.createElement("input");
+  search.type = "search";
+  search.id = "launch-search";
+  search.placeholder = "Search apps";
+  search.setAttribute("aria-label", "Search apps");
+  const items = [...launcherGrid.children];
+  const filterApps = () => {
+    const q = search.value.trim().toLowerCase();
+    for (const b of items) b.hidden = !b.lastChild.textContent.toLowerCase().includes(q);
+  };
+  search.addEventListener("input", filterApps);
+  search.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") launcherEl.hidden = true;
+    const first = items.find(b => !b.hidden);
+    if (e.key === "Enter" && first) first.click();
+  });
+  launcherEl.append(search, launcherTitle, launcherGrid);
   desktopEl.addEventListener("pointerdown", (e) => {
     if (!launcherEl.hidden && !launcherEl.contains(e.target) &&
         !taskbarEl.contains(e.target)) {
@@ -624,7 +660,16 @@
       settings.accent = accent.value;
       applySettings();
     });
-    row("Accent color", accent);
+    accent.id = "seed-input";
+    row("Seed color", accent);
+    const preview = document.createElement("div");
+    preview.id = "tones";
+    for (const k of ["--accent", "--accent-container", "--tone-3", "--tone-2", "--tone-1"]) {
+      const dot = document.createElement("i");
+      dot.style.background = `var(${k})`;
+      preview.appendChild(dot);
+    }
+    row("Tonal palette", preview);
 
     const shade = document.createElement("select");
     for (const [name, value] of [["Graphite", "#10151c"], ["Slate", "#141a22"],
@@ -721,9 +766,9 @@
                    + sin(uv.x*9.0 - t*0.17) * 0.05;
         float band = smoothstep(0.55, 0.0, abs(uv.y - 0.72 - wave));
         float band2 = smoothstep(0.4, 0.0, abs(uv.y - 0.45 + wave*1.4));
-        vec3 base = mix(vec3(0.03,0.04,0.06), vec3(0.07,0.09,0.12), uv.y);
+        vec3 base = vec3(0.0);
         vec3 col = base + accent * band * 0.20
-                 + vec3(0.35,0.45,0.65) * band2 * 0.10;
+                 + accent * band2 * 0.07;
         float vig = smoothstep(1.25, 0.35, length(uv - 0.5));
         gl_FragColor = vec4(col * (0.55 + 0.45*vig), 1.0);
       }`;
@@ -734,7 +779,7 @@
         vec2 g = abs(fract(uv * vec2(28.0, 18.0)) - 0.5);
         float line = smoothstep(0.48, 0.5, max(g.x, g.y));
         float pulse = 0.5 + 0.5 * sin(t*0.6 + uv.x*6.0 + uv.y*4.0);
-        vec3 base = mix(vec3(0.03,0.04,0.06), vec3(0.06,0.08,0.11), uv.y);
+        vec3 base = vec3(0.0);
         gl_FragColor = vec4(base + accent * line * (0.05 + 0.07*pulse), 1.0);
       }`;
     function compile(type, src) {
@@ -759,8 +804,6 @@
     const tLoc = gl.getUniformLocation(prog, "t");
     const rLoc = gl.getUniformLocation(prog, "r");
     const aLoc = gl.getUniformLocation(prog, "accent");
-    const hex = settings.accent || "#57c785";
-    const accentRgb = [1, 3, 5].map(i => parseInt(hex.substr(i, 2), 16) / 255);
     const t0 = performance.now();
     let last = 0;
     function frame(now) {
@@ -777,11 +820,20 @@
       }
       gl.uniform1f(tLoc, (now - t0) / 1000);
       gl.uniform2f(rLoc, w, h);
-      gl.uniform3fv(aLoc, accentRgb);
+      gl.uniform3fv(aLoc, [1, 3, 5].map(i => parseInt(settings.accent.slice(i, i + 2), 16) / 255));
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
     shaderRaf = requestAnimationFrame(frame);
   }
+
+  window.addEventListener("nodedos:theme", (e) => {
+    const v = e.detail === "mono" ? "#ffffff" : String(e.detail);
+    if (!/^#[0-9a-f]{6}$/i.test(v)) return;
+    settings.accent = v.toLowerCase();
+    applySettings();
+    const input = document.getElementById("seed-input");
+    if (input) input.value = settings.accent;
+  });
 
   /* --- boot integration --- */
   applySettings();
@@ -797,3 +849,4 @@
   // Exposed for debugging and future host integration.
   window.NodeDOSDesktop = { openApp, switchWorkspace, closeWindow };
 })();
+

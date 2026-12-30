@@ -368,6 +368,31 @@ static int run_command(char *buf) {
                "Team: user + Mus + Claude + ChatGPT + Kimi\n");
         return 0;
     }
+    if (k_strcmp(cmd, "theme") == 0) {
+        const char *arg = argc > 1 ? argv[1] : "";
+        int ok = 0;
+        if (arg[0] == '#') {
+            int i = 1;
+            while ((arg[i] >= '0' && arg[i] <= '9') || ((arg[i] | 32) >= 'a' && (arg[i] | 32) <= 'f')) i++;
+            ok = i == 7 && !arg[7];
+        } else ok = k_strcmp(arg, "mono") == 0;
+        if (!ok) { k_puts("usage: theme mono | theme #rrggbb\n"); return 1; }
+        k_puts("\x1b]777;"); k_puts(arg); k_puts("\x07");
+        k_puts("theme: "); k_puts(arg); k_puts("\n");
+        return 0;
+    }
+    if (k_strcmp(cmd, "sysinfo") == 0) {
+        int used = 0;
+        for (int i = 0; i < FS_MAX_NODES; i++) if (fs[i].used) used++;
+        k_puts(" _   _    user@nodedos\n"
+               "| \\ | |   OS      NodeDOS 0.3.2 wasm32\n"
+               "|  \\| |   Kernel  C11 freestanding\n"
+               "| |\\  |   Shell   built-in\n"
+               "|_| \\_|   Memory  64 MB linear\n"
+               "          Nodes   ");
+        k_putuint((unsigned int)used); k_puts(" / 64\n");
+        return 0;
+    }
     if (k_strcmp(cmd, "whoami") == 0) { k_puts("user\n"); return 0; }
     if (k_strcmp(cmd, "clear") == 0) { k_puts("\033[2J\033[H"); return 0; }
     if (k_strcmp(cmd, "dmesg") == 0) { print_boot_log(); return 0; }

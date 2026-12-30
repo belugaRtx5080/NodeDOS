@@ -503,3 +503,29 @@ button, input, select, textarea {
   background: #161616; color: #fff; border: 1px solid #333;
   border-radius: 16px;
 }
+
+
+/* DE refresh: Kolibri density, black surfaces, Material You tones */
+body, body #desktop { background: #000; }
+body .win { background: var(--tone-1); border: 1px solid var(--outline); border-radius: 24px; box-shadow: none; animation: none; transition: none; }
+body .win.focused { border-color: var(--accent); }
+body .win.maximized { border-radius: 0; }
+body .win-head { background: var(--tone-2); min-height: 44px; }
+body .app-btn, body .setting-row select { min-height: 40px; border-radius: 999px; }
+body .app-btn { background: var(--accent-container); color: #fff; border: 0; padding: 0 18px; }
+body #taskbar { left: 0; right: 0; bottom: 0; transform: none; width: 100%; max-width: none; border: 0; border-top: 1px solid var(--outline); border-radius: 0; background: var(--tone-1); box-shadow: none; animation: none; height: calc(48px + env(safe-area-inset-bottom)); padding: 0 4px env(safe-area-inset-bottom); gap: 4px; }
+body #taskbar button { min-width: 40px; min-height: 40px; border-radius: 12px; transition: none; }
+body #taskbar #start-btn { background: var(--accent); color: var(--on-accent); border-radius: 999px; padding: 0 16px; font-weight: 700; }
+body #taskbar .task-btn.active { background: var(--accent-container); }
+body #taskbar #ws-switch button.active { background: var(--tone-3); color: var(--accent); }
+body #task-apps { flex: 1; min-width: 0; }
+body #launcher { left: 8px; right: auto; top: auto; bottom: calc(56px + env(safe-area-inset-bottom)); transform: none; animation: none; width: min(420px, calc(100% - 16px)); max-height: 70%; overflow: auto; padding: 16px; background: var(--tone-2); border: 1px solid var(--outline); border-radius: 28px; box-shadow: none; }
+#launch-search { width: 100%; min-height: 48px; margin-bottom: 12px; padding: 0 18px; border: 0; border-radius: 999px; background: var(--tone-3); color: #fff; font: inherit; font-size: 16px; }
+body .launcher-app { min-height: 64px; border-radius: 24px; background: var(--tone-1); }
+body .launcher-app[hidden] { display: none; }
+#tones { display: flex; gap: 4px; }
+#tones i { width: 28px; height: 28px; border: 1px solid var(--outline); border-radius: 50%; }
+body.liquid-glass .win, body.liquid-glass #launcher { background: rgba(20, 20, 20, .55); backdrop-filter: blur(18px); }
+@media (max-width: 640px) {
+  #ws-switch button:not(.active), body .task-btn span:not(.glyph), body #start-btn .glyph { display: none; }
+}

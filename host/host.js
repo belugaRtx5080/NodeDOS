@@ -319,7 +319,11 @@ async function boot() {
           if (start + length > wasmBytes.byteLength) {
             throw new RangeError("kernel term_write range is outside WASM memory");
           }
-          const chunk = decoder.decode(wasmBytes.subarray(start, start + length), { stream: true });
+          let chunk = decoder.decode(wasmBytes.subarray(start, start + length), { stream: true });
+          chunk = chunk.replace(/\x1b\]777;([^\x07]*)\x07/g, (m, value) => {
+            window.dispatchEvent(new CustomEvent("nodedos:theme", { detail: value }));
+            return "";
+          });
           termWrite(chunk);
         },
         clock_ms: () => Date.now(),
