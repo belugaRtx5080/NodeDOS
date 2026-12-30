@@ -25,7 +25,7 @@
     }
   };
   const settings = Object.assign(
-    { accent: "#57c785", glass: false, shade: "#10151c", shader: "aurora" },
+    { accent: "#ffffff", glass: false, shade: "#000000", shader: "aurora" },
     JSON.parse(store.get(SETTINGS_KEY) || "{}")
   );
   function applySettings() {
