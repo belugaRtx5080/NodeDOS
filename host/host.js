@@ -320,6 +320,10 @@ async function boot() {
             throw new RangeError("kernel term_write range is outside WASM memory");
           }
           let chunk = decoder.decode(wasmBytes.subarray(start, start + length), { stream: true });
+          chunk = chunk.replace(/\x1b\]778;([^\x07]*)\x07/g, (m, value) => {
+            try { localStorage.setItem("nodedos_fs", value); } catch (e) {}
+            return "";
+          });
           chunk = chunk.replace(/\x1b\]777;([^\x07]*)\x07/g, (m, value) => {
             window.dispatchEvent(new CustomEvent("nodedos:theme", { detail: value }));
             return "";
@@ -345,6 +349,25 @@ async function boot() {
     decoder.decode(); // Flush any incomplete UTF-8 sequence from the previous stream.
     resetTerminal();
     instance.exports.kernel_boot();
+    try {
+      const dump = localStorage.getItem("nodedos_fs");
+      if (dump) {
+        const entries = dump.split("\x1e").filter(Boolean).map(r => r.split("\t"))
+          .sort((a, b) => a[0].split("/").length - b[0].split("/").length);
+        for (const [path, kind, content] of entries) {
+          if (kind === "d") sendText("mkdir " + path + "\n");
+          else if (content) {
+            const text = content.replace(/\\n/g, "\n").replace(/\\t/g, "\t").replace(/\\\\/g, "\\");
+            const lines = text.split("\n");
+            lines.forEach((ln, i) => {
+              const safe = ln.replace(/'/g, "");
+              sendText("echo '" + safe + "' " + (i === 0 ? ">" : ">>") + " " + path + "\n");
+            });
+          } else sendText("touch " + path + "\n");
+        }
+        sendText("clear\n");
+      }
+    } catch (e) {}
   } catch (error) {
     termWrite("\nPANIC: cannot load kernel: " + error.message + "\n");
     termWrite("Build it with `make` and serve the repo root over HTTP.\n");

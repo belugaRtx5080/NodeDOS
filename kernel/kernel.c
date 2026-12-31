@@ -493,6 +493,22 @@ static int run_command(char *buf) {
                "Team: user + Mus + Claude + ChatGPT + Kimi\n");
         return 0;
     }
+    if (k_strcmp(cmd, "sync") == 0) {
+        k_puts("\x1b]778;");
+        for (int i = 1; i < FS_MAX_NODES; i++) if (fs[i].used) {
+            char path[256]; fs_path_of(i, path, sizeof(path));
+            k_puts(path); k_putc('\t'); k_putc(fs[i].is_dir ? 'd' : 'f'); k_putc('\t');
+            for (const char *c = fs[i].content; *c; c++) {
+                if (*c == '\n') k_puts("\\n");
+                else if (*c == '\\') k_puts("\\\\");
+                else if (*c == '\t') k_puts("\\t");
+                else k_putc(*c);
+            }
+            k_putc('\x1e');
+        }
+        k_puts("\x07sync: filesystem saved\n");
+        return 0;
+    }
     if (k_strcmp(cmd, "theme") == 0) {
         const char *arg = argc > 1 ? argv[1] : "";
         int ok = 0;
@@ -1347,7 +1363,7 @@ static void history_push(const char *s) {
 static const char *command_names[] = {
     "help", "uname", "echo", "ls", "cd", "pwd", "cat", "mkdir", "touch",
     "rm", "dmesg", "ps", "free", "whoami", "date", "clear", "ver",
-    "neofetch", "clawd", "mus", "ai", "grep", "wc", "head", "tail", "cp", "mv",
+    "neofetch", "clawd", "mus", "ai", "sync", "grep", "wc", "head", "tail", "cp", "mv",
     "tree", "history", "env", "export", "uptime", "calc", "true", "false",
     "journal", "logtest", "newyear", "reboot", "poweroff", "hostname", "id",
     "seq", "yes", "sleep", "basename", "dirname", "stat", "file", "find",
