@@ -529,3 +529,10 @@ body.liquid-glass .win, body.liquid-glass #launcher { background: rgba(20, 20, 2
 @media (max-width: 640px) {
   #ws-switch button:not(.active), body .task-btn span:not(.glyph), body #start-btn .glyph { display: none; }
 }
+
+.ide-lang{font-size:12px;opacity:.75;margin-bottom:6px}
+.ide-preview{background:#0a0a0a;color:#eee;border:1px solid #333;border-radius:12px;padding:10px;font:12px ui-monospace,monospace;white-space:pre-wrap;max-height:160px;overflow:auto;margin:8px 0}
+.tok-tag{color:#7ee787}.tok-kw{color:#79c0ff}.tok-str{color:#ffa657}.tok-num{color:#d2a8ff}
+.ide-suggest,.ide-symbols{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.ide-suggest button,.ide-symbols button{background:#1c1c1e;color:#fff;border:1px solid #444;border-radius:999px;padding:8px 12px;font:13px ui-monospace,monospace;min-height:36px}
+.ide-symbols{position:sticky;bottom:0;background:inherit;padding:6px 0}

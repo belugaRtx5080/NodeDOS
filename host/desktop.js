@@ -430,46 +430,138 @@
   }
 
   function buildIde(body) {
-    note(body, "Edit a file, then Save writes it into RAMFS through the terminal.");
+    note(body, "Syntax highlight, autocomplete and symbol bar by file extension.");
     const nameInput = document.createElement("input");
     nameInput.className = "app-input";
-    nameInput.value = "hello.txt";
+    nameInput.value = "index.html";
     nameInput.setAttribute("aria-label", "File name");
     nameInput.style.marginBottom = "8px";
+    const langLabel = document.createElement("div");
+    langLabel.className = "ide-lang";
     const wrap = document.createElement("div");
     wrap.className = "ide-wrap";
     const lines = document.createElement("div");
     lines.className = "ide-lines";
     const code = document.createElement("textarea");
     code.className = "app-area ide-code";
-    code.value = "Hello from the NodeDOS IDE.\nEdit me and press Save.";
+    code.value = "<!DOCTYPE html>\n<html>\n<body>\n<h1>Hello NodeDOS</h1>\n</body>\n</html>";
     code.spellcheck = false;
+    const preview = document.createElement("pre");
+    preview.className = "ide-preview";
+    const suggest = document.createElement("div");
+    suggest.className = "ide-suggest";
+    const symbols = document.createElement("div");
+    symbols.className = "ide-symbols";
+    const LANGS = {
+      html: { name: "HTML", words: ["html","head","body","div","span","h1","p","a","button","input","script","style","link","meta","title","section","header","footer","nav","main","ul","li","img","form","label","table","canvas"],
+              symbols: ["<",">","</","/>","=",'"',"'","!","-","/","&",";","#","."] },
+      css: { name: "CSS", words: ["color","background","display","flex","grid","margin","padding","border","border-radius","font-size","width","height","position","absolute","relative","justify-content","align-items","gap","transition","transform","opacity","box-shadow"],
+             symbols: ["{","}",":",";",".","#","(",")","%","px","rem","var(--)",">","+","~"] },
+      js: { name: "JavaScript", words: ["const","let","function","return","if","else","for","while","document","querySelector","addEventListener","console.log","await","async","new","class","import","export","=>","true","false","null"],
+            symbols: ["{","}","(",")","[","]","=>","=","===","!==","&&","||",";",".",",","`","${}"] },
+      c: { name: "C", words: ["int","char","void","return","if","else","for","while","struct","static","const","sizeof","printf","include","define","unsigned","NULL"],
+           symbols: ["{","}","(",")","[","]",";","*","&","->","#","<",">","=","++","--"] },
+      rs: { name: "Rust", words: ["fn","let","mut","pub","struct","impl","match","if","else","for","while","return","println!","use","mod","enum","Option","Result","Some","None","Ok","Err"],
+            symbols: ["{","}","(",")","[","]",";","::","->","=>","&","*","<",">","!","?"] },
+      py: { name: "Python", words: ["def","return","if","elif","else","for","while","import","from","class","print","len","range","True","False","None","lambda","with","as"],
+            symbols: [":","(",")","[","]","{","}","=","==","!=","#",".",",","'"] },
+      txt: { name: "Text", words: [], symbols: [".",",","!","?","-",":",";"] }
+    };
+    const lang = () => LANGS[(nameInput.value.split(".").pop() || "txt").toLowerCase()] || LANGS.txt;
+    const esc = (t) => t.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+    function highlight() {
+      const L = lang();
+      langLabel.textContent = "Language: " + L.name;
+      let html = esc(code.value);
+      html = html.replace(/(&lt;\/?)([a-zA-Z][\w-]*)/g, '$1<span class="tok-tag">$2</span>');
+      html = html.replace(/(&quot;[^&]*?&quot;|"[^"\n]*"|'[^'\n]*')/g, '<span class="tok-str">$1</span>');
+      for (const w of L.words) {
+        const re = new RegExp("\\b(" + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")\\b", "g");
+        html = html.replace(re, '<span class="tok-kw">$1</span>');
+      }
+      html = html.replace(/\b(\d+)\b/g, '<span class="tok-num">$1</span>');
+      preview.innerHTML = html;
+      // autocomplete: current word prefix
+      const pos = code.selectionStart || 0;
+      const before = code.value.slice(0, pos);
+      const m = before.match(/[\w-]+$/);
+      suggest.innerHTML = "";
+      if (m && m[0].length >= 1) {
+        for (const w of L.words.filter(x => x.startsWith(m[0]) && x !== m[0]).slice(0, 8)) {
+          const b = document.createElement("button");
+          b.type = "button"; b.textContent = w;
+          b.addEventListener("click", () => {
+            code.value = code.value.slice(0, pos - m[0].length) + w + code.value.slice(pos);
+            code.focus(); syncLines();
+          });
+          suggest.appendChild(b);
+        }
+      }
+      symbols.innerHTML = "";
+      for (const sym of L.symbols) {
+        const b = document.createElement("button");
+        b.type = "button"; b.textContent = sym;
+        b.addEventListener("click", () => {
+          const p0 = code.selectionStart || code.value.length;
+          code.value = code.value.slice(0, p0) + sym + code.value.slice(p0);
+          code.focus(); code.selectionStart = code.selectionEnd = p0 + sym.length;
+          syncLines();
+        });
+        symbols.appendChild(b);
+      }
+    }
     const syncLines = () => {
       const count = code.value.split("\n").length;
       let text = "";
       for (let i = 1; i <= count; i++) text += i + "\n";
       lines.textContent = text;
       lines.scrollTop = code.scrollTop;
+      highlight();
     };
     code.addEventListener("input", syncLines);
     code.addEventListener("scroll", syncLines);
+    nameInput.addEventListener("input", syncLines);
+    code.addEventListener("keydown", (e) => {
+      const pairs = { "(": ")", "[": "]", "{": "}", '"': '"', "'": "'" };
+      if (e.key === "Tab") {
+        e.preventDefault();
+        const p0 = code.selectionStart;
+        code.value = code.value.slice(0, p0) + "  " + code.value.slice(p0);
+        code.selectionStart = code.selectionEnd = p0 + 2;
+        syncLines();
+      } else if (pairs[e.key]) {
+        e.preventDefault();
+        const p0 = code.selectionStart;
+        code.value = code.value.slice(0, p0) + e.key + pairs[e.key] + code.value.slice(p0);
+        code.selectionStart = code.selectionEnd = p0 + 1;
+        syncLines();
+      } else if (e.key === "Enter") {
+        const p0 = code.selectionStart;
+        const lineStart = code.value.lastIndexOf("\n", p0 - 1) + 1;
+        const indent = (code.value.slice(lineStart, p0).match(/^\s*/) || [""])[0];
+        if (indent) {
+          e.preventDefault();
+          code.value = code.value.slice(0, p0) + "\n" + indent + code.value.slice(p0);
+          code.selectionStart = code.selectionEnd = p0 + 1 + indent.length;
+          syncLines();
+        }
+      }
+    });
     wrap.append(lines, code);
     const save = document.createElement("button");
     save.type = "button";
     save.className = "app-btn";
-    save.textContent = "Save to RAMFS";
+    save.textContent = "Save to RAMFS + sync";
     save.style.marginTop = "10px";
     save.addEventListener("click", () => {
       const file = (nameInput.value || "hello.txt").replace(/[^\w.\/-]/g, "_");
-      const rows = code.value.split("\n");
-      rows.forEach((row, i) => {
+      code.value.split("\n").forEach((row, i) => {
         const clean = row.replace(/["\\$`]/g, "'");
-        const op = i === 0 ? ">" : ">>";
-        sendToTerminal('echo "' + clean + '" ' + op + " " + file + "\n");
+        sendToTerminal('echo "' + clean + '" ' + (i === 0 ? ">" : ">>") + " " + file + "\n");
       });
-      sendToTerminal("cat " + file + "\n");
+      sendToTerminal("sync\ncat " + file + "\n");
     });
-    body.append(nameInput, wrap, save);
+    body.append(nameInput, langLabel, wrap, preview, suggest, symbols, save);
     syncLines();
   }
 
