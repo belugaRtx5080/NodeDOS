@@ -337,6 +337,131 @@ static void cmd_help(void) {
            "pipes |, redirects > >>, ; && ||, $VAR, Tab completion\n");
 }
 
+/* ---- Hankyu 0.1: 149,520-param byte transformer, int8 weights ---- */
+#include "ai_weights.h"
+#define AI_D 56
+#define AI_HEADS 4
+#define AI_CTX 128
+static float ai_x[AI_CTX][AI_D];
+static float ai_h[AI_CTX][AI_D];
+static float ai_qkv[AI_CTX][3 * AI_D];
+static float ai_att[AI_HEADS][AI_CTX][AI_CTX];
+static float ai_ff[AI_CTX][4 * AI_D];
+static float ai_wget(int tensor, int idx) { return ai_w[tensor][idx] * ai_s[tensor]; }
+static float ai_sqrt(float v) { float g = v > 1 ? v : 1; for (int i = 0; i < 20; i++) g = 0.5f * (g + v / g); return g; }
+static float ai_exp(float v) {
+    if (v < -20) return 0;
+    if (v > 20) v = 20;
+    int k = (int)(v / 0.69314718f);
+    if (v < 0 && k * 0.69314718f != v) k--;
+    float r = v - k * 0.69314718f;
+    float sum = 1, term = 1;
+    for (int i = 1; i < 12; i++) { term *= r / i; sum += term; }
+    float pow2 = 1;
+    if (k >= 0) { for (int i = 0; i < k; i++) pow2 *= 2; }
+    else { for (int i = 0; i < -k; i++) pow2 *= 0.5f; }
+    return sum * pow2;
+}
+static float ai_tanh(float v) { float e = ai_exp(2 * v); return (e - 1) / (e + 1); }
+static void ai_ln(int t, int w_tensor, int b_tensor) {
+    float mean = 0, var = 0;
+    for (int i = 0; i < AI_D; i++) mean += ai_x[t][i];
+    mean /= AI_D;
+    for (int i = 0; i < AI_D; i++) { float d = ai_x[t][i] - mean; var += d * d; }
+    var /= AI_D;
+    float inv = 1.0f / ai_sqrt(var + 1e-5f);
+    for (int i = 0; i < AI_D; i++)
+        ai_h[t][i] = (ai_x[t][i] - mean) * inv * ai_wget(w_tensor, i) + ai_wget(b_tensor, i);
+}
+static unsigned int ai_rng_state = 12345;
+static unsigned int ai_rand(void) { ai_rng_state = ai_rng_state * 1664525u + 1013904223u; return ai_rng_state >> 8; }
+static int ai_generate(const char *prompt) {
+    unsigned char ids[AI_CTX + 96];
+    int len = 0;
+    while (prompt[len] && len < AI_CTX - 1) { ids[len] = (unsigned char)prompt[len]; len++; }
+    if (!len) { ids[0] = 'H'; len = 1; }
+    k_puts("Hankyu 0.1: ");
+    for (int i = 0; i < len; i++) k_putc((char)ids[i]);
+    for (int gen = 0; gen < 96; gen++) {
+        int start = len > AI_CTX ? len - AI_CTX : 0;
+        int T = len - start;
+        for (int t = 0; t < T; t++)
+            for (int i = 0; i < AI_D; i++)
+                ai_x[t][i] = ai_wget(0, ids[start + t] * AI_D + i) + ai_wget(1, t * AI_D + i);
+        for (int layer = 0; layer < 3; layer++) {
+            int base = 2 + layer * 8;
+            for (int t = 0; t < T; t++) ai_ln(t, base, base + 1);
+            for (int t = 0; t < T; t++)
+                for (int o = 0; o < 3 * AI_D; o++) {
+                    float s = 0;
+                    for (int i = 0; i < AI_D; i++) s += ai_h[t][i] * ai_wget(base + 2, o * AI_D + i);
+                    ai_qkv[t][o] = s;
+                }
+            int hd = AI_D / AI_HEADS;
+            for (int head = 0; head < AI_HEADS; head++) {
+                for (int t = 0; t < T; t++) {
+                    float mx = -1e30f;
+                    for (int s2 = 0; s2 <= t; s2++) {
+                        float dot = 0;
+                        for (int i = 0; i < hd; i++)
+                            dot += ai_qkv[t][head * hd + i] * ai_qkv[s2][AI_D + head * hd + i];
+                        dot /= ai_sqrt((float)hd);
+                        ai_att[head][t][s2] = dot;
+                        if (dot > mx) mx = dot;
+                    }
+                    float sum = 0;
+                    for (int s2 = 0; s2 <= t; s2++) { ai_att[head][t][s2] = ai_exp(ai_att[head][t][s2] - mx); sum += ai_att[head][t][s2]; }
+                    for (int s2 = 0; s2 <= t; s2++) ai_att[head][t][s2] /= sum;
+                }
+            }
+            for (int t = 0; t < T; t++) {
+                float y[AI_D];
+                for (int head = 0; head < AI_HEADS; head++)
+                    for (int i = 0; i < hd; i++) {
+                        float s = 0;
+                        for (int s2 = 0; s2 <= t; s2++) s += ai_att[head][t][s2] * ai_qkv[s2][2 * AI_D + head * hd + i];
+                        y[head * hd + i] = s;
+                    }
+                for (int o = 0; o < AI_D; o++) {
+                    float s = 0;
+                    for (int i = 0; i < AI_D; i++) s += y[i] * ai_wget(base + 3, o * AI_D + i);
+                    ai_x[t][o] += s;
+                }
+            }
+            for (int t = 0; t < T; t++) ai_ln(t, base + 4, base + 5);
+            for (int t = 0; t < T; t++) {
+                for (int o = 0; o < 4 * AI_D; o++) {
+                    float s = 0;
+                    for (int i = 0; i < AI_D; i++) s += ai_h[t][i] * ai_wget(base + 6, o * AI_D + i);
+                    ai_ff[t][o] = 0.5f * s * (1 + ai_tanh(0.79788456f * (s + 0.044715f * s * s * s)));
+                }
+                for (int o = 0; o < AI_D; o++) {
+                    float s = 0;
+                    for (int i = 0; i < 4 * AI_D; i++) s += ai_ff[t][i] * ai_wget(base + 7, o * 4 * AI_D + i);
+                    ai_x[t][o] += s;
+                }
+            }
+        }
+        ai_ln(T - 1, 26, 27);
+        float logits[256], mx = -1e30f, sum = 0;
+        for (int o = 0; o < 256; o++) {
+            float s = 0;
+            for (int i = 0; i < AI_D; i++) s += ai_h[T - 1][i] * ai_wget(28, o * AI_D + i);
+            logits[o] = s / 0.8f;
+            if (logits[o] > mx) mx = logits[o];
+        }
+        for (int o = 0; o < 256; o++) { logits[o] = ai_exp(logits[o] - mx); sum += logits[o]; }
+        float r = (ai_rand() % 100000) / 100000.0f * sum, acc = 0;
+        int next = 32;
+        for (int o = 0; o < 256; o++) { acc += logits[o]; if (r <= acc) { next = o; break; } }
+        if (next == '\n' && gen > 40) break;
+        ids[len++] = (unsigned char)next;
+        k_putc(next >= 32 && next < 127 ? (char)next : ' ');
+    }
+    k_puts("\n");
+    return 0;
+}
+
 static int run_command(char *buf) {
     char *argv[12];
     int argc = split_args(buf, argv, 12);
@@ -392,6 +517,15 @@ static int run_command(char *buf) {
                "          Nodes   ");
         k_putuint((unsigned int)used); k_puts(" / 64\n");
         return 0;
+    }
+    if (k_strcmp(cmd, "ai") == 0) {
+        char prompt[128]; int pi = 0;
+        for (int a = 1; a < argc && pi < 120; a++) {
+            if (a > 1) prompt[pi++] = ' ';
+            for (int i = 0; argv[a][i] && pi < 120; i++) prompt[pi++] = argv[a][i];
+        }
+        prompt[pi] = 0;
+        return ai_generate(pi ? prompt : "Hello, I am");
     }
     if (k_strcmp(cmd, "whoami") == 0) { k_puts("user\n"); return 0; }
     if (k_strcmp(cmd, "clear") == 0) { k_puts("\033[2J\033[H"); return 0; }
@@ -1213,7 +1347,7 @@ static void history_push(const char *s) {
 static const char *command_names[] = {
     "help", "uname", "echo", "ls", "cd", "pwd", "cat", "mkdir", "touch",
     "rm", "dmesg", "ps", "free", "whoami", "date", "clear", "ver",
-    "neofetch", "clawd", "mus", "grep", "wc", "head", "tail", "cp", "mv",
+    "neofetch", "clawd", "mus", "ai", "grep", "wc", "head", "tail", "cp", "mv",
     "tree", "history", "env", "export", "uptime", "calc", "true", "false",
     "journal", "logtest", "newyear", "reboot", "poweroff", "hostname", "id",
     "seq", "yes", "sleep", "basename", "dirname", "stat", "file", "find",
